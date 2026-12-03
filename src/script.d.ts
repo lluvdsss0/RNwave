@@ -6,9 +6,9 @@ export interface SynthController {
   enableVoice(id: VoiceId): Promise<void>;
   disableVoice(id: VoiceId): void;
   toggleVoice(id: VoiceId): Promise<void>;
-  toggleDrum(id: number): Promise<void>;
-  toggleDrums(): Promise<void>;
   togglePlayback(): Promise<void>;
+  resumePlayback(): Promise<void>;
+  setEchoEnabled(enabled: boolean): void;
   startNote(id: string, frequency: number): Promise<void>;
   stopAll(): void;
   setWave(id: VoiceId, type: WaveType): void;

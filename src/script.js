@@ -1,5 +1,6 @@
 export const WAVE_TYPES = ["pulse", "sine", "sawtooth", "triangle"];
 export const KNOB_NAMES = ["drive", "sub", "gain", "tone", "res"];
+const WAVE_STORAGE_VERSION = 2;
 export const KEYBOARD_NOTES = {
   a: 261.63,
   w: 277.18,
@@ -24,13 +25,20 @@ export const KEYBOARD_NOTES = {
 // another instrument, duplicate a loop, or leave a stale callback connected.
 export function createSynthController(engine) {
   const saveWaves = () => {
-    try { globalThis.localStorage?.setItem("rnwave.waves", JSON.stringify(engine.waves)); } catch { /* Storage may be disabled. */ }
+    try {
+      globalThis.localStorage?.setItem("rnwave.waves", JSON.stringify({ ...engine.waves, version: WAVE_STORAGE_VERSION }));
+    } catch { /* Storage may be disabled. */ }
   };
   try {
     const saved = JSON.parse(globalThis.localStorage?.getItem("rnwave.waves") || "{}");
-    for (const id of [1, 2]) {
-      const wave = saved?.[id] === "square" ? "pulse" : saved?.[id];
-      if (WAVE_TYPES.includes(wave)) engine.setWave(id, wave);
+    // Older builds saved their defaults on load, before any manual selection.
+    const oldDefaults = !saved?.version && saved?.[1] === "triangle" &&
+      ["triangle", "sawtooth"].includes(saved?.[2]);
+    if (!oldDefaults) {
+      for (const id of [1, 2]) {
+        const wave = saved?.[id] === "square" ? "pulse" : saved?.[id];
+        if (WAVE_TYPES.includes(wave)) engine.setWave(id, wave);
+      }
     }
     saveWaves();
   } catch { /* Invalid old settings fall back to the instrument defaults. */ }
@@ -48,14 +56,14 @@ export function createSynthController(engine) {
     toggleVoice(id) {
       return engine.toggleVoice(id);
     },
-    toggleDrum(id) {
-      return engine.toggleDrum(id);
-    },
-    toggleDrums() {
-      return engine.toggleDrums();
-    },
     togglePlayback() {
       return engine.togglePlayback();
+    },
+    resumePlayback() {
+      return engine.resumePlayback();
+    },
+    setEchoEnabled(enabled) {
+      engine.setEchoEnabled(enabled);
     },
     startNote(id, frequency) {
       return engine.startNote(id, frequency);

@@ -1,6 +1,4 @@
-// The transport is deliberately independent from the React render cycle.  All
-// voices and drums use the same 16th-note clock, so enabling a layer halfway
-// through a phrase joins the current musical position instead of restarting it.
+// The two voices share a sixteenth-note clock and can join a phrase in progress.
 export const FIXED_TEMPO = 112;
 export const MIN_TEMPO = 64;
 export const MAX_TEMPO = 168;
@@ -10,27 +8,27 @@ const BARS_PER_PHRASE = 8;
 export const PHRASE_STEPS = STEPS_PER_BAR * BARS_PER_PHRASE;
 const LOOK_AHEAD_SECONDS = 0.12;
 const SCHEDULER_INTERVAL_MS = 25;
+const RESUME_TIMEOUT_MS = 1800;
+const TAIL_CURVE = [[0.22, 0.49], [0.52, 0.17], [0.80, 0.034], [1, 0]];
 
-// ---- НОВАЯ ПАРТИТУРА: Em–C–G–D, два прохода по четыре такта ----------------
-// Ноты записаны в реальном регистре. Один гармонический план для всех Pattern.
-const bassChords = [
-  { root: "E1", fifth: "B1", third: "G1", octave: "E2", approach: "D2" },
-  { root: "C2", fifth: "G1", third: "E2", octave: "C3", approach: "B1" },
-  { root: "G1", fifth: "D2", third: "B1", octave: "G2", approach: "A1" },
-  { root: "D2", fifth: "A1", third: "F#2", octave: "D3", approach: "F#1" },
+// Em–C–G–D, два прохода. Ноты записаны в звучащем регистре.
+const dropChords = [
+  { root: "E4", fifth: "B4", third: "G4", octave: "E5", approach: "D5" },
+  { root: "C5", fifth: "G4", third: "E5", octave: "C6", approach: "B4" },
+  { root: "G4", fifth: "D5", third: "B4", octave: "G5", approach: "A4" },
+  { root: "D5", fifth: "A4", third: "F#5", octave: "D6", approach: "F#4" },
 ];
-const upperChords = [
-  { open: ["E3","B3"], third: ["G3"], color: ["E3","G3","B3"], answer: ["B3"], lead: ["E3"], turn: ["G3"] },
-  { open: ["C3","G3"], third: ["E3"], color: ["C3","E3","G3"], answer: ["G3"], lead: ["C3"], turn: ["E3"] },
-  { open: ["G3","D4"], third: ["B3"], color: ["G3","B3","D4"], answer: ["D4"], lead: ["G3"], turn: ["B3"] },
-  { open: ["D3","A3"], third: ["F#3"], color: ["D3","F#3","A3"], answer: ["A3"], lead: ["D3"], turn: ["F#3"] },
+const airChords = [
+  { open: ["E4","B4"], third: ["G4"], color: ["E4","G4","B4"], answer: ["B4"], lead: ["E4"], turn: ["G4"] },
+  { open: ["C4","G4"], third: ["E4"], color: ["C4","E4","G4"], answer: ["G4"], lead: ["C4"], turn: ["E4"] },
+  { open: ["G4","D5"], third: ["B4"], color: ["G4","B4","D5"], answer: ["D5"], lead: ["G4"], turn: ["B4"] },
+  { open: ["D4","A4"], third: ["F#4"], color: ["D4","F#4","A4"], answer: ["A4"], lead: ["D4"], turn: ["F#4"] },
 ];
-const BASS_HARMONY = [...bassChords, ...bassChords];
-const UPPER_HARMONY = [...upperChords, ...upperChords];
+const DROP_HARMONY = [...dropChords, ...dropChords];
+const AIR_HARMONY = [...airChords, ...airChords];
 // Событие: [шаг 0..15, имя ноты/созвучия, длина в шестнадцатых, акцент 0..1].
-// Рифф «тоника — повтор — квинта»: 0/6/8/14 совпадают с kick, 3/11 дают синкопу.
-// Во втором проходе меняется только окончание; восьмой такт ведёт F#1 -> E1.
-const BASS_BARS = [
+// Рисунок Crystal Drops опирается на тонику и квинту, с синкопами на 3 и 11.
+const DROP_BARS = [
   [[0,"root",2.5,.96],[3,"root",.75,.7],[6,"fifth",1,.8],[8,"root",2.5,.94],[11,"fifth",.75,.72],[14,"root",1,.84]],
   [[0,"root",2.5,.95],[3,"root",.75,.7],[6,"fifth",1,.79],[8,"root",2.5,.93],[11,"fifth",.75,.72],[14,"root",1,.83]],
   [[0,"root",2.5,.96],[3,"root",.75,.7],[6,"fifth",1,.8],[8,"root",2.5,.94],[11,"fifth",.75,.72],[14,"root",1,.84]],
@@ -42,8 +40,7 @@ const BASS_BARS = [
 ];
 // Узнаваемый ответ «квинта — терция — тоника»: акцент на 4, короткая нота на
 // 5.5, разрешение на 12. Второй проход добавляет трезвучия и маленькую реплику.
-// Последняя фраза заканчивается до басового перехода 13/15. Паузы намеренные.
-const UPPER_BARS = [
+const AIR_BARS = [
   [[4,"open",1.1,.7],[5.5,"third",.6,.59],[12,"lead",1.25,.65]],
   [[4,"open",1.1,.69],[5.5,"third",.6,.58],[12,"lead",1.25,.64]],
   [[4,"open",1.1,.7],[5.5,"third",.6,.6],[12,"lead",1.25,.66]],
@@ -60,50 +57,40 @@ const PATTERN_COLORS = [
   ["root","open"],["octave","color"],
 ];
 
-// These are the five vector drum buttons already present in the reference UI.
-// The sounds themselves are generated below; no audio files are fetched.
-export const drumPatterns = [
-  [0, 6, 8, 14, 16, 22, 24, 30, 32, 38, 40, 46, 48, 54, 56, 62],
-  [4, 12, 20, 28, 36, 44, 52, 60],
-  [14, 15, 30, 31, 46, 47, 62, 63],
-  [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 38, 40, 42, 44, 46, 48, 50, 52, 54, 56, 58, 60, 62],
-  [0],
-].map((pattern) => [...pattern, ...pattern.map((step) => step + 64)]);
-
 const VOICE_TONE = {
   1: {
-    sequenceRatio: 8,
-    peak: 0.60,
-    body: 0.10,
-    bodyRatio: 2,
-    bodyDetune: 0,
-    chime: 0.14,
-    chimeRatio: 2.76,
-    sub: 0.32,
-    output: 0.92,
-    cutoffMin: 75,
-    cutoffMax: 8600,
-    lowCut: 49,
-    pan: -0.23,
-    chorus: { rate: 0.24, depth: 0.0008, mix: 0.032 },
-    echo: { beats: 0.5, mix: 0.048, feedback: 0.19 },
+    peak: 0.86,
+    glide: { cents: 22, time: 0.028 },
+    partials: [
+      { wave: "sine", ratio: 2, level: 0.083, decay: 0.9 },
+      { wave: "sine", ratio: 2.735, level: 0.12, attack: 0.72, decay: 0.63, transient: true },
+      { wave: "sine", ratio: 4.12, level: 0.040, attack: 0.95, decay: 0.39, transient: true },
+    ],
+    sub: 0.26,
+    output: 1.08,
+    cutoffMin: 215,
+    cutoffMax: 7600,
+    lowCut: 76,
+    pan: -0.20,
+    chorus: { rate: 0.21, depth: 0.0007, mix: 0.030, pan: 0.20 },
+    echo: { beats: 0.5, mix: 0.13, feedback: 0.22, cutoff: 3600, pan: 0.42 },
   },
   2: {
-    sequenceRatio: 2,
-    peak: 0.54,
-    body: 0.13,
-    bodyRatio: 1,
-    bodyDetune: -6,
-    chime: 0.026,
-    chimeRatio: 2,
-    sub: 0.26,
-    output: 0.92,
-    cutoffMin: 115,
-    cutoffMax: 8800,
-    lowCut: 72,
-    pan: 0.23,
-    chorus: { rate: 0.31, depth: 0.0028, mix: 0.19 },
-    echo: { beats: 0.75, mix: 0.16, feedback: 0.27 },
+    peak: 0.69,
+    partials: [
+      { wave: "sine", ratio: 1, detune: -7, level: 0.18 },
+      { wave: "triangle", ratio: 1, detune: 8, level: 0.13 },
+      { wave: "sine", ratio: 2, detune: 4, level: 0.11, attack: 1.25, decay: 1.12 },
+      { wave: "sine", ratio: 3, detune: -5, level: 0.036, attack: 1.43, decay: 1.2 },
+    ],
+    sub: 0.21,
+    output: 1.08,
+    cutoffMin: 175,
+    cutoffMax: 7100,
+    lowCut: 82,
+    pan: 0.20,
+    chorus: { rate: 0.29, depth: 0.0026, mix: 0.24, pan: -0.37 },
+    echo: { beats: 0.75, mix: 0.25, feedback: 0.31, cutoff: 3200, pan: -0.49 },
   },
 };
 
@@ -132,37 +119,41 @@ function audioContextConstructor() {
   return globalThis.AudioContext || globalThis.webkitAudioContext;
 }
 
+function outputPan(context, position) {
+  if (typeof context.createStereoPanner !== "function" || context.destination.maxChannelCount === 1) {
+    return context.createGain();
+  }
+  const pan = context.createStereoPanner();
+  pan.pan.value = position;
+  return pan;
+}
+
 /**
  * One Web Audio graph for the whole instrument.
  *
  * This file owns the composition, transport, note envelopes, synthesis, voice
- * effects, panning, and drums. Keeping those responsibilities here prevents
+ * effects and panning. Keeping those responsibilities here prevents
  * UI renders from creating a second instrument or a second clock.
  */
 export class AudioEngine {
   constructor() {
     this.context = null;
-    this.masterInput = null;
-    this.master = null;
     this.masterOutput = null;
     this.masterVolume = DEFAULT_MASTER_VOLUME;
-    this.drumBus = null;
-    this.drumGate = null;
+    this.echoEnabled = true;
     this.analyserNode = null;
     this.buses = new Map();
     this.params = { 1: this.defaults(1), 2: this.defaults(2) };
-    this.waves = { 1: "triangle", 2: "triangle" };
+    this.waves = { 1: "sine", 2: "triangle" };
     this.tempo = FIXED_TEMPO;
     this.enabledVoices = new Set();
-    this.enabledDrums = new Set();
-    this.stoppedLayers = null;
+    this.stoppedVoices = null;
     this.schedulerId = null;
     this.nextStepTime = 0;
     this.step = 0;
     this.activePatterns = { 1: 1, 2: 1 };
     this.pendingPatterns = { 1: 1, 2: 1 };
     this.stepListeners = new Set();
-    this.noiseBuffers = new Map();
     this.pulseWave = null;
     this.activeNotes = new Set();
   }
@@ -185,82 +176,97 @@ export class AudioEngine {
   }
 
   openVoice(id) {
+    if (this.enabledVoices.has(id)) return;
     this.enabledVoices.add(id);
     const bus = this.buses.get(id);
-    if (bus) bus.gate.gain.setTargetAtTime(1, this.context.currentTime, 0.012);
+    if (!bus) return;
+    const now = this.context.currentTime;
+    bus.gate.gain.setTargetAtTime(1, now, 0.012);
+
+    // The first Glass Air phrase waits four steps. Give the player a soft note
+    // in the current chord while the transport keeps its original phrasing.
+    const joining = this.schedulerId !== null;
+    if (id === 2 || joining) {
+      const queued = Math.max(0, Math.ceil((this.nextStepTime - now) / this.stepDuration()) - 1);
+      const step = joining ? (this.step - queued + PHRASE_STEPS) % PHRASE_STEPS : 0;
+      const bar = Math.floor(step / STEPS_PER_BAR);
+      const note = id === 1 ? DROP_HARMONY[bar].root : AIR_HARMONY[bar].lead[0];
+      this.playNote(id, this.frequency(note), id === 1 ? 0.54 : 0.68, now + 0.014,
+        this.stepDuration() * (id === 1 ? 0.6 : 1.4));
+    }
   }
 
   disableVoice(id) {
     this.enabledVoices.delete(id);
-    const bus = this.buses.get(id);
-    if (bus && this.context) bus.gate.gain.setTargetAtTime(0, this.context.currentTime, 0.018);
+    this.muteVoice(id);
     this.stopIfIdle();
   }
 
-  async toggleVoice(id) {
-    await this.ready();
-    if (this.enabledVoices.has(id)) this.disableVoice(id);
-    else {
-      this.openVoice(id);
-      this.ensureTransport();
+  muteVoice(id) {
+    const bus = this.buses.get(id);
+    if (!bus || this.context.state === "closed") return;
+    const now = this.context.currentTime;
+    bus.gate.gain.setTargetAtTime(0, now, 0.018);
+    for (const note of this.activeNotes) {
+      if (note.id === id && note.start > now) {
+        note.stop = now;
+        note.oscillators.forEach((oscillator) => oscillator.stop(now));
+      }
     }
   }
 
-  async toggleDrum(id) {
-    await this.ready();
-    if (this.enabledDrums.has(id)) this.enabledDrums.delete(id);
-    else this.enabledDrums.add(id);
-    this.updateDrumGate();
-  }
-
-  async toggleDrums() {
-    await this.ready();
-    if (this.enabledDrums.size) this.enabledDrums.clear();
-    else drumPatterns.forEach((_, id) => this.enabledDrums.add(id));
-    this.updateDrumGate();
-  }
-
-  updateDrumGate() {
-    this.drumGate?.gain.setTargetAtTime(this.enabledDrums.size ? 1 : 0, this.context.currentTime, 0.018);
-    if (this.enabledDrums.size || this.enabledVoices.size) this.ensureTransport();
-    else this.stopIfIdle();
+  async toggleVoice(id) {
+    if (this.enabledVoices.has(id)) this.disableVoice(id);
+    else await this.enableVoice(id);
   }
 
   async togglePlayback() {
-    await this.ready();
-    if (this.enabledVoices.size || this.enabledDrums.size) {
-      this.stoppedLayers = { voices: [...this.enabledVoices], drums: [...this.enabledDrums] };
+    if (this.enabledVoices.size) {
+      this.stoppedVoices = [...this.enabledVoices];
       this.stopAll();
       return;
     }
-    const layers = this.stoppedLayers ?? { voices: VOICE_IDS, drums: [] };
-    layers.voices.forEach((id) => this.openVoice(id));
-    layers.drums.forEach((id) => this.enabledDrums.add(id));
-    this.updateDrumGate();
+    await this.ready();
+    (this.stoppedVoices ?? VOICE_IDS).forEach((id) => this.openVoice(id));
+    this.ensureTransport();
+  }
+
+  get playbackInterrupted() {
+    return this.enabledVoices.size > 0 && this.context?.state !== "running";
+  }
+
+  async resumePlayback() {
+    if (this.playbackInterrupted) await this.ready();
+  }
+
+  setEchoEnabled(enabled) {
+    this.echoEnabled = enabled;
+    for (const [id, bus] of this.buses) {
+      bus.delayReturn.gain.setTargetAtTime(enabled ? VOICE_TONE[id].echo.mix : 0, this.context.currentTime, 0.03);
+    }
   }
 
   async startNote(_id, frequency) {
-    await this.ready();
-    this.buses.get(1).gate.gain.setTargetAtTime(1, this.context.currentTime, 0.012);
-    this.playNote(1, frequency, 0.9, this.context.currentTime + 0.01, this.duration("8n"));
+    const context = await this.ready();
+    const voices = this.enabledVoices.size ? [...this.enabledVoices] : [1];
+    const velocity = 0.9 / Math.sqrt(voices.length);
+    for (const id of voices) {
+      this.buses.get(id).gate.gain.setTargetAtTime(1, context.currentTime, 0.012);
+      this.playNote(id, frequency, velocity, context.currentTime + 0.01, this.duration("8n"));
+    }
   }
 
   stopAll() {
-    VOICE_IDS.forEach((id) => {
-      this.enabledVoices.delete(id);
-      const bus = this.buses.get(id);
-      if (bus && this.context) bus.gate.gain.setTargetAtTime(0, this.context.currentTime, 0.018);
-    });
-    this.enabledDrums.clear();
-    this.updateDrumGate();
+    this.enabledVoices.clear();
+    VOICE_IDS.forEach((id) => this.muteVoice(id));
+    this.stopIfIdle();
   }
 
   dispose() {
     this.stopAll();
-    if (this.context) void this.context.close();
+    if (this.context && this.context.state !== "closed") void this.context.close().catch(() => {});
     this.context = null;
     this.masterOutput = null;
-    this.drumGate = null;
     this.buses.clear();
     this.activeNotes.clear();
     this.pulseWave = null;
@@ -268,7 +274,7 @@ export class AudioEngine {
   }
 
   setWave(id, type) {
-    if (!Object.hasOwn(WAVE_GAIN, type) || this.waves[id] === type) return;
+    if (!Object.prototype.hasOwnProperty.call(WAVE_GAIN, type) || this.waves[id] === type) return;
     this.waves[id] = type;
     if (!this.context) return;
     const now = this.context.currentTime;
@@ -287,7 +293,7 @@ export class AudioEngine {
 
   setParameter(id, name, value) {
     const parameters = this.params[id];
-    if (!parameters || !Object.hasOwn(parameters, name) || !Number.isFinite(Number(value))) return;
+    if (!parameters || !Object.prototype.hasOwnProperty.call(parameters, name) || !Number.isFinite(Number(value))) return;
     if (name === "tempo") {
       this.setTempo(value);
       return;
@@ -351,48 +357,56 @@ export class AudioEngine {
 
   async ready() {
     const context = this.getContext();
-    await context.resume();
-    return context;
+    if (context.state === "running") return context;
+    let timeout;
+    try {
+      await Promise.race([
+        context.resume(),
+        new Promise((_, reject) => {
+          timeout = globalThis.setTimeout(() => reject(new Error("Audio is paused. Tap a voice or Play to try again.")),
+            RESUME_TIMEOUT_MS);
+        }),
+      ]);
+      if (context.state !== "running" || context !== this.context) {
+        throw new Error("Audio is paused. Tap a voice or Play to try again.");
+      }
+      return context;
+    } finally {
+      globalThis.clearTimeout(timeout);
+    }
   }
 
   getContext() {
+    if (this.context?.state === "closed") this.dispose();
     if (this.context) return this.context;
     const Context = audioContextConstructor();
     if (!Context) throw new Error("Web Audio API is not available in this browser.");
 
-    const context = new Context();
+    const context = new Context({ latencyHint: "interactive" });
+    try {
+      this.connectOutput(context);
+    } catch (error) {
+      if (typeof context.close === "function") void context.close().catch(() => {});
+      throw error;
+    }
+    return context;
+  }
+
+  connectOutput(context) {
     const masterInput = context.createGain();
     const master = context.createDynamicsCompressor();
     const safety = context.createWaveShaper();
     const masterOutput = context.createGain();
-    const drumBus = context.createGain();
-    const drumCompressor = context.createDynamicsCompressor();
-    const drumGate = context.createGain();
     const analyser = context.createAnalyser();
 
-    // Leave headroom in the master.  Loudness is balanced at the voice/drum
-    // buses, not by clipping the final output.
-    masterInput.gain.value = 0.68;
-    master.threshold.value = -7;
-    master.knee.value = 10;
-    master.ratio.value = 3.5;
+    masterInput.gain.value = 0.84;
+    master.threshold.value = -8;
+    master.knee.value = 11;
+    master.ratio.value = 4;
     master.attack.value = 0.003;
     master.release.value = 0.18;
 
-    // Procedural drums are intentionally lifted at their own bus.  The
-    // compressor keeps the kick/snare transient while preventing the sum from
-    // eating all available headroom.
-    drumBus.gain.value = 1.42;
-    drumCompressor.threshold.value = -16;
-    drumCompressor.knee.value = 8;
-    drumCompressor.ratio.value = 2.4;
-    drumCompressor.attack.value = 0.0015;
-    drumCompressor.release.value = 0.1;
-
     masterInput.connect(master);
-    drumBus.connect(drumCompressor);
-    drumCompressor.connect(drumGate);
-    drumGate.connect(masterInput);
     // Мягкий предохранитель: до 0.75 сигнал не меняется, выше колено
     // плавно ограничивает пики. Это защита суммы, а не источник перегруза.
     const safetyCurve = new Float32Array(4097);
@@ -408,25 +422,21 @@ export class AudioEngine {
     safety.connect(masterOutput);
     masterOutput.gain.value = this.masterVolume;
     masterOutput.connect(analyser);
-    analyser.connect(context.destination);
     analyser.fftSize = 256;
     analyser.smoothingTimeConstant = 0.78;
 
+    // Publish the context only after both voice buses and the output are ready.
+    const buses = new Map(VOICE_IDS.map((id) => [id, this.createBus(id, context, masterInput)]));
+    analyser.connect(context.destination);
     this.context = context;
-    this.masterInput = masterInput;
-    this.master = master;
     this.masterOutput = masterOutput;
-    this.drumBus = drumBus;
-    this.drumGate = drumGate;
     this.analyserNode = analyser;
-    VOICE_IDS.forEach((id) => this.createBus(id));
-    return context;
+    this.buses = buses;
   }
 
-  createBus(id) {
+  createBus(id, context, masterInput) {
     // Voice gain feeds both the clean and saturated paths. Tone and Res
     // shape the combined signal, including the chorus and echo returns.
-    const context = this.context;
     const tone = VOICE_TONE[id];
     const params = this.params[id];
     const input = context.createGain();
@@ -444,6 +454,7 @@ export class AudioEngine {
     const chorusSend = context.createGain();
     const chorusDelay = context.createDelay(0.1);
     const chorusReturn = context.createGain();
+    const chorusPan = outputPan(context, tone.chorus.pan);
     const chorusLfo = context.createOscillator();
     const chorusDepth = context.createGain();
     const delaySend = context.createGain();
@@ -451,9 +462,10 @@ export class AudioEngine {
     const echoFilter = context.createBiquadFilter();
     const delayFeedback = context.createGain();
     const delayReturn = context.createGain();
+    const echoPan = outputPan(context, tone.echo.pan);
     const output = context.createGain();
     const gate = context.createGain();
-    const panner = context.createStereoPanner();
+    const panner = outputPan(context, tone.pan);
 
     input.gain.value = this.inputGain(params.gain);
     lowCut.type = "highpass";
@@ -482,7 +494,8 @@ export class AudioEngine {
     driveInput.connect(drive);
     drive.connect(driveWet);
     driveWet.connect(effectsInput);
-    effectsInput.connect(filter);
+    effectsInput.connect(panner);
+    panner.connect(filter);
     filter.connect(output);
     punchControl.connect(input);
 
@@ -494,24 +507,26 @@ export class AudioEngine {
     effectsInput.connect(chorusSend);
     chorusSend.connect(chorusDelay);
     chorusDelay.connect(chorusReturn);
-    chorusReturn.connect(filter);
+    chorusReturn.connect(chorusPan);
+    chorusPan.connect(filter);
     chorusLfo.connect(chorusDepth);
     chorusDepth.connect(chorusDelay.delayTime);
     chorusLfo.start();
 
-    delaySend.gain.value = tone.echo.mix;
+    delaySend.gain.value = 1;
     delay.delayTime.value = this.echoTime(id);
     delayFeedback.gain.value = tone.echo.feedback;
-    delayReturn.gain.value = 0.68;
+    delayReturn.gain.value = this.echoEnabled ? tone.echo.mix : 0;
     echoFilter.type = "lowpass";
-    echoFilter.frequency.value = id === 1 ? 4600 : 3600;
+    echoFilter.frequency.value = tone.echo.cutoff;
     effectsInput.connect(delaySend);
     delaySend.connect(delay);
     delay.connect(echoFilter);
     echoFilter.connect(delayFeedback);
     delayFeedback.connect(delay);
     echoFilter.connect(delayReturn);
-    delayReturn.connect(filter);
+    delayReturn.connect(echoPan);
+    echoPan.connect(filter);
 
     subInput.connect(subLevel);
     subLevel.connect(subFilter);
@@ -520,11 +535,9 @@ export class AudioEngine {
     output.gain.value = this.outputGain(id, params.volume);
     gate.gain.value = 0;
     output.connect(gate);
-    gate.connect(panner);
-    panner.pan.value = tone.pan;
-    panner.connect(this.masterInput);
+    gate.connect(masterInput);
 
-    this.buses.set(id, {
+    return {
       input,
       lowCut,
       subInput,
@@ -538,26 +551,37 @@ export class AudioEngine {
       chorusSend,
       delaySend,
       delay,
+      delayReturn,
       output,
       gate,
-    });
+    };
   }
 
   ensureTransport() {
     if (!this.context || this.schedulerId !== null) return;
-    this.nextStepTime = this.context.currentTime + 0.06;
+    this.nextStepTime = this.context.currentTime + 0.04;
     this.schedulerId = globalThis.setInterval(() => this.scheduleAhead(), SCHEDULER_INTERVAL_MS);
     this.scheduleAhead();
   }
 
   scheduleAhead() {
     if (!this.context) return;
-    const horizon = this.context.currentTime + LOOK_AHEAD_SECONDS;
+    const now = this.context.currentTime;
+    const stepDuration = this.stepDuration();
+    const lateBy = now - this.nextStepTime;
+    if (lateBy > LOOK_AHEAD_SECONDS) {
+      // Advance the score after a stalled tab instead of playing missed notes
+      // all at once on the current audio frame.
+      const missed = Math.ceil(lateBy / stepDuration - 1e-8);
+      this.step = (this.step + missed) % PHRASE_STEPS;
+      this.nextStepTime += missed * stepDuration;
+    }
+    const horizon = now + LOOK_AHEAD_SECONDS;
     while (this.nextStepTime < horizon) {
       const currentStep = this.step;
       this.scheduleStep(currentStep, this.nextStepTime);
       this.step = (currentStep + 1) % PHRASE_STEPS;
-      this.nextStepTime += this.stepDuration();
+      this.nextStepTime += stepDuration;
     }
   }
 
@@ -572,10 +596,10 @@ export class AudioEngine {
     const barIndex = Math.floor(currentStep / STEPS_PER_BAR);
     const stepInBar = currentStep % STEPS_PER_BAR;
     this.enabledVoices.forEach((id) => {
-      const bass = id === 1;
-      const harmony = (bass ? BASS_HARMONY : UPPER_HARMONY)[barIndex];
-      const events = (bass ? BASS_BARS : UPPER_BARS)[barIndex];
-      const color = PATTERN_COLORS[this.activePatterns[id] - 1][bass ? 0 : 1];
+      const drop = id === 1;
+      const harmony = (drop ? DROP_HARMONY : AIR_HARMONY)[barIndex];
+      const events = (drop ? DROP_BARS : AIR_BARS)[barIndex];
+      const color = PATTERN_COLORS[this.activePatterns[id] - 1][drop ? 0 : 1];
       events.forEach(([step, tone, length, velocity]) => {
         if (Math.floor(step) !== stepInBar) return;
         // Полушаговые ответы используют тот же шестнадцатый clock, без второго таймера.
@@ -583,15 +607,12 @@ export class AudioEngine {
         const pitches = harmony[tone === "variation" ? color : tone];
         const notes = Array.isArray(pitches) ? pitches : [pitches];
         // Созвучия звучат одновременно; компенсация числа нот сохраняет запас.
-        notes.forEach((note) => this.playNote(id, this.frequency(note) * VOICE_TONE[id].sequenceRatio,
+        notes.forEach((note) => this.playNote(id, this.frequency(note),
           velocity / Math.sqrt(notes.length), hitTime, length * this.stepDuration()));
       });
     });
 
-    this.enabledDrums.forEach((id) => {
-      if (drumPatterns[id].includes(currentStep)) this.playDrum(id, time, this.drumVelocity(id, currentStep));
-    });
-
+    if (!this.stepListeners.size) return;
     const delay = Math.max(0, (time - this.context.currentTime) * 1000);
     const clock = this.schedulerId;
     globalThis.setTimeout(() => {
@@ -602,7 +623,7 @@ export class AudioEngine {
   }
 
   stopIfIdle() {
-    if (this.enabledVoices.size || this.enabledDrums.size) return;
+    if (this.enabledVoices.size) return;
     if (this.schedulerId !== null) globalThis.clearInterval(this.schedulerId);
     this.schedulerId = null;
     this.nextStepTime = 0;
@@ -628,33 +649,42 @@ export class AudioEngine {
         return a.value + (b.value - a.value) * (time - a.time) / (b.time - a.time);
       }
     }
-    return points.at(-1).value;
+    return points[points.length - 1].value;
   }
 
   automateNote(note, now) {
     // Один непротиворечивый график GainNode для каждой составляющей.
     // При движении ручки удерживаем текущую амплитуду и меняем будущие точки.
     const settings = this.envelopeTimes(note.id);
-    const attackEnd = note.start + settings.attack;
     const from = Math.max(note.start, now);
     const releaseEnd = Math.max(note.noteEnd + settings.release, from + 0.012);
     const sustain = this.sustainLevel(this.params[note.id].sustain);
     note.parts.forEach((part) => {
-      const held = part.transient ? 0 : sustain;
-      const decay = part.transient ? Math.min(0.06, settings.decay) : settings.decay;
-      const decayEnd = attackEnd + decay;
-      const levelAt = (t) => t <= attackEnd
-        ? Math.max(0, (t - note.start) / settings.attack)
-        : t < decayEnd ? 1 + (held - 1) * (t - attackEnd) / decay : held;
-      const points = [{time:note.start,value:0}];
-      if (attackEnd < note.noteEnd) points.push({time:attackEnd,value:part.peak});
-      if (decayEnd < note.noteEnd) points.push({time:decayEnd,value:held * part.peak});
-      points.push({time:note.noteEnd,value:part.peak * levelAt(note.noteEnd)});
-      points.push({time:releaseEnd,value:0});
+      const attackEnd = note.start + settings.attack * (part.envelope.attack ?? 1);
+      const decay = settings.decay * (part.envelope.decay ?? 1);
+      const held = part.envelope.transient ? 0 : sustain * part.peak;
+      const body = [
+        { time: note.start, value: 0 },
+        { time: attackEnd, value: part.peak },
+        ...TAIL_CURVE.map(([progress, level]) => ({
+          time: attackEnd + decay * progress,
+          value: held + (part.peak - held) * level,
+        })),
+      ];
       const current = part.timeline ? this.timelineValue(part.timeline, from) : 0;
+      const releaseStart = Math.max(note.noteEnd, from);
+      const releaseLevel = from < note.noteEnd ? this.timelineValue(body, note.noteEnd) : current;
+      const points = [
+        ...body.filter((point) => point.time < note.noteEnd),
+        { time: releaseStart, value: releaseLevel },
+        ...TAIL_CURVE.map(([progress, level]) => ({
+          time: releaseStart + (releaseEnd - releaseStart) * progress,
+          value: releaseLevel * level,
+        })),
+      ];
       let future = points.filter((point) => point.time > from);
       if (part.timeline && from > attackEnd && from + 0.025 < note.noteEnd) {
-        future = [{time:from + 0.025,value:part.peak * levelAt(from + 0.025)},
+        future = [{ time: from + 0.025, value: this.timelineValue(body, from + 0.025) },
           ...future.filter((point) => point.time > from + 0.025)];
       }
       // Cancel the previous schedule before writing one continuous envelope.
@@ -678,18 +708,24 @@ export class AudioEngine {
     const oscillators = [];
     const waveGains = {};
     const parts = [];
-    const envelope = (destination, level, transient = false) => {
+    const envelope = (destination, level, profile = {}) => {
       const gain = context.createGain();
       gain.gain.value = 0;
       gain.connect(destination);
-      parts.push({ gain, peak: level, transient, timeline: null });
+      parts.push({ gain, peak: level, envelope: profile, timeline: null });
       return gain;
     };
-    const oscillator = (wave, hz, destination) => {
+    const oscillator = (wave, hz, destination, detune = 0, glide = tone.glide) => {
       const node = context.createOscillator();
       if (wave === "pulse") node.setPeriodicWave(this.getPulseWave(context));
       else node.type = wave;
       node.frequency.setValueAtTime(hz, start);
+      if (glide) {
+        node.detune.setValueAtTime(detune + glide.cents, start);
+        node.detune.linearRampToValueAtTime(detune, start + glide.time);
+      } else {
+        node.detune.value = detune;
+      }
       node.connect(destination);
       oscillators.push(node);
       return node;
@@ -706,10 +742,11 @@ export class AudioEngine {
       oscillator(wave, frequency, gain);
     }
 
-    const body = oscillator("sine", frequency * tone.bodyRatio, envelope(bus.input, peak * tone.body));
-    body.detune.value = tone.bodyDetune;
-    oscillator("sine", frequency / 2, envelope(bus.subInput, peak));
-    oscillator("sine", frequency * tone.chimeRatio, envelope(bus.punchControl, peak * tone.chime, true));
+    for (const partial of tone.partials) {
+      const destination = partial.transient ? bus.punchControl : bus.input;
+      oscillator(partial.wave, frequency * partial.ratio, envelope(destination, peak * partial.level, partial), partial.detune);
+    }
+    oscillator("sine", frequency / 2, envelope(bus.subInput, peak), 0, null);
 
     const note = { id, start, noteEnd: start + duration, parts, oscillators, waveGains, stop: 0 };
     this.activeNotes.add(note);
@@ -739,145 +776,22 @@ export class AudioEngine {
     return this.pulseWave;
   }
 
-  playDrum(id, time, velocity) {
-    if (!this.context || !this.drumBus) return;
-    if (id === 0) this.playKick(time, velocity);
-    if (id === 1) this.playSnare(time, velocity);
-    if (id === 2) this.playTom(time, velocity);
-    if (id === 3) this.playNoiseDrum("hat", time, velocity, 0.075, 6400, 0.0, 0.16);
-    if (id === 4) this.playNoiseDrum("crash", time, velocity, 0.62, 3600, 0.0, 0.22);
-  }
-
-  playKick(time, velocity) {
-    const context = this.context;
-    const oscillator = context.createOscillator();
-    const gain = context.createGain();
-    const peak = 0.72 * velocity;
-    oscillator.type = "sine";
-    oscillator.frequency.setValueAtTime(142, time);
-    oscillator.frequency.exponentialRampToValueAtTime(46, time + 0.13);
-    gain.gain.setValueAtTime(0.0001, time);
-    gain.gain.linearRampToValueAtTime(peak, time + 0.002);
-    gain.gain.exponentialRampToValueAtTime(0.0001, time + 0.24);
-    oscillator.connect(gain);
-    gain.connect(this.drumBus);
-    oscillator.start(time);
-    oscillator.stop(time + 0.25);
-    oscillator.onended = () => {
-      oscillator.disconnect();
-      gain.disconnect();
-    };
-  }
-
-  playSnare(time, velocity) {
-    const context = this.context;
-    const body = context.createOscillator();
-    const bodyGain = context.createGain();
-    body.type = "triangle";
-    body.frequency.setValueAtTime(190, time);
-    body.frequency.exponentialRampToValueAtTime(112, time + 0.08);
-    bodyGain.gain.setValueAtTime(0.0001, time);
-    bodyGain.gain.linearRampToValueAtTime(0.28 * velocity, time + 0.001);
-    bodyGain.gain.exponentialRampToValueAtTime(0.0001, time + 0.16);
-    body.connect(bodyGain);
-    bodyGain.connect(this.drumBus);
-    body.start(time);
-    body.stop(time + 0.17);
-
-    this.playNoiseDrum("snare", time, velocity, 0.18, 1200, 0.0, 0.48);
-    body.onended = () => {
-      body.disconnect();
-      bodyGain.disconnect();
-    };
-  }
-
-  playTom(time, velocity) {
-    const context = this.context;
-    const oscillator = context.createOscillator();
-    const gain = context.createGain();
-    oscillator.type = "sine";
-    oscillator.frequency.setValueAtTime(220, time);
-    oscillator.frequency.exponentialRampToValueAtTime(108, time + 0.16);
-    gain.gain.setValueAtTime(0.0001, time);
-    gain.gain.linearRampToValueAtTime(0.44 * velocity, time + 0.002);
-    gain.gain.exponentialRampToValueAtTime(0.0001, time + 0.31);
-    oscillator.connect(gain);
-    gain.connect(this.drumBus);
-    oscillator.start(time);
-    oscillator.stop(time + 0.32);
-    oscillator.onended = () => {
-      oscillator.disconnect();
-      gain.disconnect();
-    };
-  }
-
-  playNoiseDrum(kind, time, velocity, duration, highpass, lowpass, level) {
-    const context = this.context;
-    const source = context.createBufferSource();
-    const filter = context.createBiquadFilter();
-    const gain = context.createGain();
-    source.buffer = this.noiseBuffer(kind, duration);
-    filter.type = lowpass > 0 ? "bandpass" : "highpass";
-    filter.frequency.value = highpass;
-    if (lowpass > 0) filter.Q.value = Math.max(0.2, lowpass / highpass);
-    const peak = level * velocity;
-    gain.gain.setValueAtTime(0.0001, time);
-    gain.gain.linearRampToValueAtTime(peak, time + 0.001);
-    gain.gain.exponentialRampToValueAtTime(0.0001, time + duration);
-    source.connect(filter);
-    filter.connect(gain);
-    gain.connect(this.drumBus);
-    source.start(time);
-    source.stop(time + duration + 0.01);
-    source.onended = () => {
-      source.disconnect();
-      filter.disconnect();
-      gain.disconnect();
-    };
-  }
-
-  noiseBuffer(kind, duration) {
-    const key = `${kind}:${duration}`;
-    if (this.noiseBuffers.has(key)) return this.noiseBuffers.get(key);
-    const context = this.context;
-    const length = Math.ceil(context.sampleRate * duration);
-    const buffer = context.createBuffer(1, length, context.sampleRate);
-    const data = buffer.getChannelData(0);
-    let seed = kind.length * 7919 + length;
-    for (let index = 0; index < data.length; index += 1) {
-      // Deterministic noise makes the generated percussion stable between
-      // runs while remaining a synthesis source rather than a sample asset.
-      seed = (seed * 1664525 + 1013904223) >>> 0;
-      data[index] = (seed / 4294967296) * 2 - 1;
-    }
-    this.noiseBuffers.set(key, buffer);
-    return buffer;
-  }
-
-  drumVelocity(id, step) {
-    if (id === 0) return step % 8 === 0 ? 1 : 0.84;
-    if (id === 1) return 0.94;
-    if (id === 2) return 0.78;
-    if (id === 3) return step % 4 === 0 ? 0.74 : 0.5;
-    return 0.88;
-  }
-
   defaults(id = 1) {
     const tone = id === 1 ? 7 : 6;
     return {
-      volume: id === 1 ? 0.56 : 0.64,
-      decay: id === 1 ? 0.32 : 0.52,
+      volume: id === 1 ? 0.68 : 0.70,
+      decay: id === 1 ? 0.39 : 0.64,
       tempo: FIXED_TEMPO,
-      release: id === 1 ? 0.18 : 0.34,
+      release: id === 1 ? 0.19 : 0.59,
       drive: 1,
       sub: 1,
       gain: 5,
       tone,
       res: 3,
       cutoff: normalized10(tone),
-      attack: id === 1 ? 0.061 : 0.34,
-      sustain: id === 1 ? 2 : 5,
-      punch: id === 1 ? 6 : 4,
+      attack: id === 1 ? 0.061 : 0.39,
+      sustain: id === 1 ? 1 : 6,
+      punch: id === 1 ? 7 : 4,
       pattern: 1,
     };
   }
@@ -900,7 +814,7 @@ export class AudioEngine {
   }
 
   resonance(value) {
-    return -2.5 + normalized10(value) * 10.5;
+    return -2.5 + normalized10(value) * 8.5;
   }
 
   sustainLevel(value) {

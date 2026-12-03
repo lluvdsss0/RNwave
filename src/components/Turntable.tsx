@@ -9,13 +9,13 @@ const playArrow = referenceMarkup(78);
 const faderTrack = referenceMarkup(73, 74);
 const faderThumb = referenceMarkup(79);
 
-export default function Turntable({ playing, drums, volume, tempo, onPlay, onDrums, onVolume }: {
+export default function Turntable({ playing, echo, volume, tempo, onPlay, onEcho, onVolume }: {
   playing: boolean;
-  drums: boolean;
+  echo: boolean;
   volume: number;
   tempo: number;
   onPlay: () => void;
-  onDrums: () => void;
+  onEcho: () => void;
   onVolume: (volume: number) => void;
 }) {
   const thumbY = 958 - volume * 116;
@@ -32,7 +32,7 @@ export default function Turntable({ playing, drums, volume, tempo, onPlay, onDru
           <g dangerouslySetInnerHTML={{ __html: faderTrack }} />
           <g dangerouslySetInnerHTML={{ __html: armArtwork }} />
           <g
-            className={`turntable__arm${drums ? " is-active" : ""}`}
+            className={`turntable__arm${echo ? "" : " is-bypassed"}`}
             dangerouslySetInnerHTML={{ __html: armHandle }}
           />
           {playing
@@ -52,11 +52,11 @@ export default function Turntable({ playing, drums, volume, tempo, onPlay, onDru
         <foreignObject x={954} y={711} width={88} height={88}>
           <button
             type="button"
-            className="vector-button turntable__drums"
-            aria-label="Drums"
-            aria-pressed={drums}
-            title="Toggle drums · keys 1–5 toggle individual layers"
-            onClick={onDrums}
+            className="vector-button turntable__echo"
+            aria-label="Echo"
+            aria-pressed={echo}
+            title="Toggle echo"
+            onClick={onEcho}
           />
         </foreignObject>
         <foreignObject x={1026.5} y={834} width={44} height={132}>

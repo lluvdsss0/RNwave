@@ -2,6 +2,7 @@
 import {AudioEngine} from '../src/audio.js';
 const results=[];
 const switches=[];
+const presets=[];
 
 function harmonic(data,frequency,start,end){
  let re=0,im=0;
@@ -44,6 +45,56 @@ async function switchWave(id){
  return {id,before:ratio(.15,.25),after:ratio(.46,.56),current,maxJump};
 }
 
+function rms(samples, from, to) {
+ let sum=0;
+ const slice=samples.subarray(Math.round(from*48000),Math.round(to*48000));
+ for(const sample of slice)sum+=sample**2;
+ return Math.sqrt(sum/slice.length);
+}
+
+async function preset(id) {
+ const context=new OfflineAudioContext(2,48000,48000);
+ globalThis.AudioContext=function(){return context;};
+ const e=new AudioEngine();
+ e.setEchoEnabled(false);
+ e.getContext();
+ e.buses.get(id).gate.gain.value=1;
+
+ const mono=context.createGain();
+ mono.channelCount=1;
+ mono.channelCountMode='explicit';
+ const high=context.createBiquadFilter();
+ high.type='highpass';
+ high.frequency.value=4500;
+ high.Q.value=-3;
+ const recorder=context.createChannelMerger(2);
+ e.analyser.disconnect();
+ e.analyser.connect(mono);
+ mono.connect(recorder,0,0);
+ mono.connect(high);
+ high.connect(recorder,0,1);
+ recorder.connect(context.destination);
+
+ const note=e.playNote(id,392,.76,.02,.18);
+ const attack=context.suspend(.030),settled=context.suspend(.090);
+ const rendering=context.startRendering();
+ await attack;
+ const attackDetune=note.oscillators[0].detune.value;
+ await context.resume();
+ await settled;
+ const settledDetune=note.oscillators[0].detune.value;
+ await context.resume();
+ const recorded=await rendering;
+ const full=recorded.getChannelData(0),treble=recorded.getChannelData(1);
+ return {
+  id, wave:note.oscillators[0].type, attackDetune, settledDetune,
+  attackRms:rms(full,.025,.060),
+  mainRms:rms(full,.055,.190),
+  tailRms:rms(full,.28,.40),
+  highBand:rms(treble,.02,.60)/rms(full,.02,.60)
+ };
+}
+
 try{
  for(const id of [1,2]){
   const ctx=new OfflineAudioContext(2,48000*2.2,48000);
@@ -63,7 +114,8 @@ try{
   const data=buffer.getChannelData(0);let tail=0;for(let i=48000;i<48000*1.2;i++)tail+=data[i]**2;
   results.push({id,before,after,cutoff,target:e.cutoffFrequency(id,0),timeline,stop,tailRms:Math.sqrt(tail/(48000*.2))});
   switches.push(await switchWave(id));
+  presets.push(await preset(id));
  }
- document.querySelector('#result').textContent=JSON.stringify({ok:true,results,switches});
+ document.querySelector('#result').textContent=JSON.stringify({ok:true,results,switches,presets});
 }catch(e){document.querySelector('#result').textContent=JSON.stringify({ok:false,error:e.stack});}
 </script>

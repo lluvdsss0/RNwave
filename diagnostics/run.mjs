@@ -52,13 +52,21 @@ try{
    }
    const pause = (ms) => new Promise(resolve => setTimeout(resolve, ms));
    const evaluate = async (expression) => {
-    const reply = await call('Runtime.evaluate', {expression, awaitPromise:true, returnByValue:true, userGesture:true});
+    const reply = await call('Runtime.evaluate', {expression, awaitPromise:true, returnByValue:true});
     if (reply.result?.exceptionDetails) throw Error(JSON.stringify(reply.result.exceptionDetails));
     return reply.result?.result?.value;
    };
    const click = async (selector) => {
-    await evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
-    await pause(80);
+    const point = await evaluate(`(() => {
+     const target = document.querySelector(${JSON.stringify(selector)});
+     target.scrollIntoView({block:'nearest'});
+     const bounds = target.getBoundingClientRect();
+     return {x:bounds.x+bounds.width/2, y:bounds.y+bounds.height/2};
+    })()`);
+    const event = {...point, button:'left', clickCount:1};
+    await call('Input.dispatchMouseEvent', {...event, type:'mousePressed', buttons:1});
+    await call('Input.dispatchMouseEvent', {...event, type:'mouseReleased', buttons:0});
+    await pause(50);
    };
    const setRange = async (selector, value) => {
     await evaluate(`(() => {
@@ -71,11 +79,12 @@ try{
     const engine = window.testEngine;
     return {
      voices: [...engine.enabledVoices],
-     drums: [...engine.enabledDrums],
+     echo: engine.echoEnabled,
      clock: engine.schedulerId,
      step: engine.step,
      contexts: window.audioContexts.length,
-     running: engine.context.state
+     running: engine.context.state,
+     outputTime: engine.context.getOutputTimestamp().contextTime
     };
    })()`);
    const meter = (ms) => evaluate(`new Promise(resolve => {
@@ -92,15 +101,35 @@ try{
     requestAnimationFrame(frame);
    })`);
 
-   await call('Page.navigate', {url:'http://127.0.0.1:5182/'});
-   await pause(900);
-   await evaluate(`(async () => {
+   const instrument = (failOnce = false) => evaluate(`(async () => {
     window.audioContexts = [];
+    window.audioClicks = [];
+    window.failGraph = ${failOnce};
+    window.resumeCalls = 0;
+    document.addEventListener('click', event => {
+     window.audioClicks.push({trusted:event.isTrusted, active:navigator.userActivation.isActive});
+    });
     const Native = window.AudioContext;
     window.AudioContext = class extends Native {
-     constructor(...args) { super(...args); window.audioContexts.push(this); }
+     constructor(...args) {
+      super(...args);
+      window.audioContexts.push(this);
+      if (${failOnce}) this.createStereoPanner = undefined;
+     }
+     createDelay(max) {
+      if (window.failGraph) {
+       window.failGraph = false;
+       throw new Error('Simulated graph creation failure');
+      }
+      return super.createDelay(max);
+     }
+     resume() {
+      window.resumeCalls += 1;
+      return super.resume();
+     }
     };
-    const {AudioEngine} = await import('/src/audio.js');
+    const audioModule = performance.getEntriesByType('resource').find(entry => new URL(entry.name).pathname === '/src/audio.js');
+    const {AudioEngine} = await import(audioModule?.name ?? '/src/audio.js');
     const original = AudioEngine.prototype.getContext;
     AudioEngine.prototype.getContext = function() {
      window.testEngine = this;
@@ -108,10 +137,16 @@ try{
     };
    })()`);
 
+   await call('Emulation.setDeviceMetricsOverride', {width:1280, height:900, deviceScaleFactor:1, mobile:false});
+   await call('Page.navigate', {url:'http://127.0.0.1:5182/'});
+   await pause(900);
+   await instrument();
+
    await click('button[aria-label="Voice 1"]');
-   report.crystal = { state: await state(), peak: await meter(700) };
+   report.crystal = { peak: await meter(280), state: await state() };
    assert.deepEqual(report.crystal.state.voices, [1]);
-   assert.ok(report.crystal.peak > .005, 'Crystal Drop is silent');
+   assert.ok(report.crystal.peak > .045 && report.crystal.state.outputTime > 0, 'Crystal Drops did not reach the output');
+   assert.deepEqual(await evaluate('window.audioClicks[0]'), {trusted:true, active:true});
 
    const beforeJoin = await state();
    await click('button[aria-label="Voice 2"]');
@@ -122,11 +157,11 @@ try{
    report.shared = {beforeJoin, afterJoin, peak: await meter(700)};
    assert.ok(report.shared.peak > .005, 'Both voices are silent');
 
-   await click('button[aria-label="Voice 1"]');
-   await pause(200);
-   report.glass = { state: await state(), peak: await meter(1400) };
+   await click('.turntable__play');
+   await click('button[aria-label="Voice 2"]');
+   report.glass = { peak: await meter(280), state: await state() };
    assert.deepEqual(report.glass.state.voices, [2]);
-   assert.ok(report.glass.peak > .005, 'Glass Air is silent');
+   assert.ok(report.glass.peak > .045, 'Glass Air starts with silence');
    await click('button[aria-label="Voice 1"]');
 
    report.ui = [];
@@ -213,13 +248,20 @@ try{
     }
    }
 
-   await click('.turntable__drums');
-   assert.deepEqual((await state()).drums, [0, 1, 2, 3, 4]);
-   await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', {key:'2'}))`);
-   await pause(120);
-   assert.deepEqual((await state()).drums, [0, 2, 3, 4]);
-   await click('.turntable__drums');
-   assert.deepEqual((await state()).drums, []);
+   await evaluate('window.testEngine.context.suspend()');
+   assert.equal((await state()).running, 'suspended');
+   const clockBeforeResume = (await state()).clock;
+   await click('.turntable__echo');
+   await pause(220);
+   assert.equal((await state()).echo, false);
+   assert.equal((await state()).running, 'running');
+   assert.equal((await state()).clock, clockBeforeResume);
+   assert.ok(await evaluate('window.resumeCalls > 0'));
+   assert.ok(await evaluate('[...window.testEngine.buses.values()].every(bus=>bus.delayReturn.gain.value < .001)'));
+   await click('.turntable__echo');
+   await pause(220);
+   assert.equal((await state()).echo, true);
+   assert.ok(await evaluate('[...window.testEngine.buses.values()].every(bus=>bus.delayReturn.gain.value > .12)'));
    await click('.turntable__play');
    assert.equal((await state()).clock, null);
    await click('.turntable__play');
@@ -239,7 +281,22 @@ try{
     saved: JSON.parse(localStorage.getItem('rnwave.waves')),
     selected: [...document.querySelectorAll('.wave-button[aria-pressed=true]')].map(button => button.textContent)
    })`);
-   assert.deepEqual(report.migration, {saved:{1:'sine', 2:'pulse'}, selected:['sine','pulse']});
+   assert.deepEqual(report.migration, {saved:{1:'sine', 2:'pulse', version:2}, selected:['sine','pulse']});
+
+   await instrument(true);
+   await click('button[aria-label="Voice 2"]');
+   const failedGraph = await evaluate(`({
+    error:document.querySelector('[role=alert]')?.textContent,
+    context:window.audioContexts[0].state,
+    active:document.querySelector('button[aria-label="Voice 2"]').getAttribute('aria-pressed')
+   })`);
+   assert.deepEqual(failedGraph, {error:'Simulated graph creation failure', context:'closed', active:'false'});
+   await click('button[aria-label="Voice 2"]');
+   report.retry = {peak:await meter(270), state:await state()};
+   assert.equal(report.retry.state.contexts,2);
+   assert.deepEqual(report.retry.state.voices,[2]);
+   assert.ok(report.retry.peak>.045,'Silent output after the graph recovered without StereoPanner');
+
    await call('Page.navigate',{url:'http://127.0.0.1:5182/diagnostics/live.html'});
    for(let n=0;n<80;n++){
     await pause(250);const liveText=await evaluate(`document.querySelector('#result')?.textContent`);
@@ -249,10 +306,16 @@ try{
    for(const test of report.live.results){assert.ok(test.after>test.before*2,'Live envelope did not change');assert.ok(test.tailRms>0.001,'Live Release lost its tail');assert.ok(Math.abs(test.cutoff-test.target)<test.target*.4,'Live cutoff did not move');assert.ok(test.stop>test.timeline.at(-1).time);}
    assert.equal(report.live.switches.length,2);
    for(const test of report.live.switches){
-    assert.ok(test.before<.035&&test.after>test.before+.12,'Waveform spectrum did not change on the held note');
+    assert.ok(test.before<.075&&test.after>test.before+.12,'Waveform spectrum did not change on the held note');
     assert.ok(test.current.sine<.001&&test.current.sawtooth>1,'Waveform crossfade did not settle');
     assert.ok(test.maxJump<.075,'Discontinuity during the waveform crossfade');
    }
+   const [drops,air]=report.live.presets;
+   assert.equal(drops.wave,'sine');
+   assert.equal(air.wave,'triangle');
+   assert.ok(drops.attackDetune>3&&drops.settledDetune===0,'Crystal Drops pitch bend missing');
+   assert.ok(drops.attackRms>air.attackRms&&air.tailRms>drops.tailRms+.005,'The presets lack contrast in their envelopes');
+   assert.ok(drops.highBand<.08&&air.highBand<.08,'Excessive energy above 4.5 kHz in default presets');
    report.consoleErrors=errors;
    fs.writeFileSync('diagnostics/report.json',JSON.stringify(report,null,2));
    if(!report.ok||errors.length)throw Error('Audio diagnostics failed');

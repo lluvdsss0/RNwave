@@ -212,7 +212,7 @@ body { min-width: 280px; }
   fill-opacity: 0.63;
 }
 
-.turntable__drums { border-radius: 50%; }
+.turntable__echo { border-radius: 50%; }
 
 .turntable__volume {
   writing-mode: vertical-lr;
@@ -227,7 +227,7 @@ body { min-width: 280px; }
   transition: transform 180ms ease-out;
 }
 
-.turntable__arm.is-active { transform: rotate(38deg); }
+.turntable__arm.is-bypassed { transform: rotate(38deg); }
 
 .turntable__record {
   transform-origin: 789px 829px;

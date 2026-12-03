@@ -4,7 +4,7 @@ import {WAVE_TYPES as waves} from '../src/script.js';
 const results=[],envelopes=[],controls=[];
 const MEASURED_STEPS=32;
 const stats=data=>{let sum=0,peak=0;for(const v of data){if(!Number.isFinite(v))throw Error('Non-finite audio');sum+=v*v;peak=Math.max(peak,Math.abs(v));}return {rms:Math.sqrt(sum/data.length),peak};};
-async function render(ids,wave,sustain=5,dry=false,drums=false,probeDuration=0,stress=false){
+async function render(ids,wave,sustain=5,dry=false,probeDuration=0,stress=false){
  const ctx=new OfflineAudioContext(2,Math.ceil(48000*(probeDuration?1:MEASURED_STEPS*60/FIXED_TEMPO/4+1.5)),48000);
  globalThis.AudioContext=function(){return ctx;};
  const e=new AudioEngine(); e.getContext();e.analyser.disconnect();
@@ -12,7 +12,6 @@ async function render(ids,wave,sustain=5,dry=false,drums=false,probeDuration=0,s
  for(const id of ids){const b=e.buses.get(id);b.gate.gain.value=1;e.enabledVoices.add(id);e.setWave(id,typeof wave==='string'?wave:wave[id]);if(stress)for(const [key,value] of Object.entries({volume:1,tone:8,gain:10,res:10,drive:10,sub:10,release:1,attack:0,tempo:168}))e.setParameter(id,key,value);e.setParameter(id,'sustain',sustain);
   if(dry){b.driveWet.gain.value=0;b.driveDry.gain.value=1;b.chorusSend.gain.value=0;b.delaySend.gain.value=0;}
  }
- if(drums)for(let i=0;i<5;i++)e.enabledDrums.add(i);
  const savedTimeout=globalThis.setTimeout;globalThis.setTimeout=()=>0;
  try{if(probeDuration)e.playNote(ids[0],100,.8,.02,probeDuration);else for(let step=0;step<MEASURED_STEPS;step++)e.scheduleStep(step,.05+step*e.stepDuration());}finally{globalThis.setTimeout=savedTimeout;}
  const buffer=await ctx.startRendering();const data=buffer.getChannelData(0);
@@ -23,7 +22,7 @@ async function probe(id,wave,name,value){
  const ctx=new OfflineAudioContext(2,48000*2.2,48000);globalThis.AudioContext=function(){return ctx;};
  const e=new AudioEngine();e.setParameter(id,name,value);e.getContext();e.analyser.disconnect();e.analyser.connect(ctx.destination);
  const bus=e.buses.get(id);bus.gate.gain.value=1;bus.driveWet.gain.value=0;bus.driveDry.gain.value=1;bus.chorusSend.gain.value=0;bus.delaySend.gain.value=0;
- e.setWave(id,wave);const note=e.playNote(id,id===1?100:200,.8,.02,.7);
+ e.setWave(id,wave);const note=e.playNote(id,300,.8,.02,.7);
  const automation=note.parts[0].timeline,cutoff=bus.filter.frequency.value,settings=e.envelopeTimes(id);
  const b=await ctx.startRendering(),data=b.getChannelData(0);
  const windowStats=(a,z)=>stats(data.slice(Math.floor(a*48000),Math.floor(z*48000)));
@@ -34,11 +33,11 @@ async function probe(id,wave,name,value){
 }
 try{
  for(const id of [1,2])for(const wave of waves)for(const sustain of [1,5,10])for(const dry of [true,false])results.push({id,wave,sustain,dry,...await render([id],wave,sustain,dry)});
- for(const wave of waves)for(const sustain of [1,5,10])results.push({both:wave,sustain,...await render([1,2],wave,sustain,false,true)});
- for(const bass of waves)for(const upper of waves)if(bass!==upper)results.push({mixed:[bass,upper],...await render([1,2],{1:bass,2:upper},5,false,true)});
- for(const wave of waves)results.push({stress:wave,...await render([1,2],wave,10,false,true,0,true)});
+ for(const wave of waves)for(const sustain of [1,5,10])results.push({both:wave,sustain,...await render([1,2],wave,sustain)});
+ for(const crystal of waves)for(const glass of waves)if(crystal!==glass)results.push({mixed:[crystal,glass],...await render([1,2],{1:crystal,2:glass})});
+ for(const wave of waves)results.push({stress:wave,...await render([1,2],wave,10,false,0,true)});
  for(const id of [1,2])for(const duration of [.30,.50]){
-  const probes=[];for(const sustain of [1,5,10])probes.push({sustain,...await render([id],'square',sustain,true,false,duration)});
+  const probes=[];for(const sustain of [1,5,10])probes.push({sustain,...await render([id],'square',sustain,true,duration)});
   const attackDifference=Math.max(...probes[0].attack.map((v,i)=>Math.abs(v-probes[2].attack[i])));
   envelopes.push({id,duration,attackDifference,levels:probes.map(p=>({sustain:p.sustain,...p.level}))});
  }

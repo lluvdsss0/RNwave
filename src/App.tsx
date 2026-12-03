@@ -1,4 +1,4 @@
-﻿import { useEffect, useRef, useState } from "react";
+﻿import { useCallback, useEffect, useRef, useState } from "react";
 import Knob from "./components/Knob";
 import Slider, { type SliderName } from "./components/Slider";
 import Turntable from "./components/Turntable";
@@ -11,7 +11,7 @@ import { createSynthController, KEYBOARD_NOTES, KNOB_NAMES } from "./script.js";
 import { referenceDefs, referenceMarkup } from "./referenceSvg";
 
 const voiceIds = [1, 2] as const;
-const voiceNames = { 1: "Crystal Drop", 2: "Glass Air" };
+const voiceNames = { 1: "Crystal Drops", 2: "Glass Air" };
 const sliderNames: SliderName[] = ["volume", "decay", "tempo", "release"];
 const background = referenceMarkup(0, 1, 2, 3, 4, 5, 6);
 const panelArtwork = referenceMarkup(7);
@@ -49,34 +49,37 @@ export default function App() {
   const [parameters, setParameters] = useState(() => ({ ...engine.params }));
   const [waves, setWaves] = useState(() => ({ ...engine.waves }));
   const [enabled, setEnabled] = useState({ 1: false, 2: false });
-  const [drums, setDrums] = useState(false);
+  const [echo, setEcho] = useState(true);
   const [masterVolume, setMasterVolume] = useState(DEFAULT_MASTER_VOLUME);
   const [analyser, setAnalyser] = useState<AnalyserNode | null>(null);
   const [error, setError] = useState("");
   const activeNotes = useRef(new Set<string>());
 
-  async function runAudio(action: () => Promise<void>) {
+  const runAudio = useCallback(async (action: () => Promise<void>) => {
     try {
       await action();
       setEnabled({ 1: engine.enabledVoices.has(1), 2: engine.enabledVoices.has(2) });
-      setDrums(engine.enabledDrums.size > 0);
       setAnalyser(controller.analyser);
       setError("");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to start audio.");
     }
-  }
+  }, [controller, engine]);
 
   useEffect(() => {
     const heldKeys = activeNotes.current;
+    const recover = () => {
+      if (engine.playbackInterrupted) void runAudio(() => controller.resumePlayback());
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") recover();
+    };
     function down(event: KeyboardEvent) {
+      if (!event.repeat) recover();
       if (event.repeat || event.altKey || event.ctrlKey || event.metaKey ||
           (event.target instanceof HTMLElement && event.target.closest("input, textarea, [contenteditable=true]"))) return;
       const key = event.key.toLowerCase();
-      if (/^[1-5]$/.test(key)) {
-        event.preventDefault();
-        void runAudio(() => controller.toggleDrum(Number(key) - 1));
-      } else if (Object.prototype.hasOwnProperty.call(KEYBOARD_NOTES, key) && !heldKeys.has(key)) {
+      if (Object.prototype.hasOwnProperty.call(KEYBOARD_NOTES, key) && !heldKeys.has(key)) {
         event.preventDefault();
         heldKeys.add(key);
         void runAudio(() => controller.startNote(key, KEYBOARD_NOTES[key]));
@@ -87,13 +90,17 @@ export default function App() {
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);
     window.addEventListener("blur", clear);
+    window.addEventListener("pointerup", recover);
+    document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       window.removeEventListener("keydown", down);
       window.removeEventListener("keyup", up);
       window.removeEventListener("blur", clear);
+      window.removeEventListener("pointerup", recover);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       controller.dispose();
     };
-  }, [controller]);
+  }, [controller, engine, runAudio]);
 
   return (
     <main className="synth-shell">
@@ -155,12 +162,15 @@ export default function App() {
       ))}
 
       <Turntable
-        playing={enabled[1] || enabled[2] || drums}
-        drums={drums}
+        playing={enabled[1] || enabled[2]}
+        echo={echo}
         volume={masterVolume}
         tempo={parameters[1].tempo}
         onPlay={() => void runAudio(() => controller.togglePlayback())}
-        onDrums={() => void runAudio(() => controller.toggleDrums())}
+        onEcho={() => {
+          controller.setEchoEnabled(!echo);
+          setEcho(!echo);
+        }}
         onVolume={(value) => {
           controller.setMasterVolume(value);
           setMasterVolume(value);

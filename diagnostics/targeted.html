@@ -6,7 +6,6 @@ async function render(Engine,ids,selection){
  const ctx=new OfflineAudioContext(2,Math.ceil(48000*(PHRASE_STEPS*60/112/4+1.5)),48000);globalThis.AudioContext=function(){return ctx;};
  const e=new Engine();e.getContext();e.analyser.disconnect();e.analyser.connect(ctx.destination);
  for(const id of ids){e.enabledVoices.add(id);e.buses.get(id).gate.gain.value=1;e.setWave(id,selection[id]);}
- if(ids.length===2)for(let id=0;id<5;id++)e.enabledDrums.add(id);
  const saved=setTimeout;globalThis.setTimeout=()=>0;
  try{for(let step=0;step<PHRASE_STEPS;step++)e.scheduleStep(step,.05+step*e.stepDuration());}finally{globalThis.setTimeout=saved;}
  const b=await ctx.startRendering();let sum=0,peak=0;
@@ -18,19 +17,19 @@ async function staged(wave){
  const ctx=new OfflineAudioContext(2,Math.ceil((3*phrase+1.5)*48000),48000);
  globalThis.AudioContext=function(){return ctx;};
  const e=new AudioEngine();e.getContext();e.enabledVoices.add(1);e.buses.get(1).gate.gain.value=1;
- e.setWave(1,'triangle');e.setWave(2,wave);
+ e.setWave(1,'sine');e.setWave(2,wave);
  const saved=setTimeout;globalThis.setTimeout=()=>0;
  try{for(let step=0;step<PHRASE_STEPS*3;step++){
   const time=.05+step*stepTime;
   if(step===PHRASE_STEPS){e.enabledVoices.add(2);e.buses.get(2).gate.gain.setTargetAtTime(1,time,.012);}
-  if(step===PHRASE_STEPS*2){for(let id=0;id<5;id++)e.enabledDrums.add(id);e.pendingPatterns[2]=10;}
+  if(step===PHRASE_STEPS*2)e.pendingPatterns[2]=10;
   e.scheduleStep(step%PHRASE_STEPS,time);
  }}finally{globalThis.setTimeout=saved;}
  const b=await ctx.startRendering(),cycles=[];let peak=0;
  for(let cycle=0;cycle<3;cycle++){
   let sum=0,p=0,count=0;
   for(let ch=0;ch<2;ch++){const data=b.getChannelData(ch);for(let i=Math.floor(cycle*phrase*48000);i<Math.floor((cycle+1)*phrase*48000);i++){sum+=data[i]**2;p=Math.max(p,Math.abs(data[i]));count++;}}
-  cycles.push({cycle,layers:cycle===0?'bass':cycle<2?'bass+upper':'bass+upper+drums',rms:Math.sqrt(sum/count),peak:p});peak=Math.max(peak,p);
+  cycles.push({cycle,layers:cycle===0?'crystal-drops':cycle<2?'both':'both with variation',rms:Math.sqrt(sum/count),peak:p});peak=Math.max(peak,p);
  }
  return {staged:wave,cycles,peak,rms:cycles.at(-1).rms};
 }
@@ -47,10 +46,11 @@ function harmonic(data,frequency){
 
 async function probe(id,wave,name,value){
  const ctx=new OfflineAudioContext(2,48000*2.2,48000);globalThis.AudioContext=function(){return ctx;};
- const e=new AudioEngine();e.setParameter(id,name,value);e.getContext();e.analyser.disconnect();e.analyser.connect(ctx.destination);
+ const e=new AudioEngine();e.setParameter(id,name,value);if(name==='drive')e.setParameter(id,'sustain',8);
+ e.getContext();e.analyser.disconnect();e.analyser.connect(ctx.destination);
  const bus=e.buses.get(id);bus.gate.gain.value=1;bus.chorusSend.gain.value=0;bus.delaySend.gain.value=0;
  if(name!=='drive'){bus.driveWet.gain.value=0;bus.driveDry.gain.value=1;}
- const hz=name==='res'?bus.filter.frequency.value:name==='cutoff'?(id===1?100:200):300;
+ const hz=name==='res'?bus.filter.frequency.value:300;
  e.setWave(id,wave);const note=e.playNote(id,hz,.8,.02,.7);
  const automation=note.parts[0].timeline,cutoff=bus.filter.frequency.value,settings=e.envelopeTimes(id);
  const b=await ctx.startRendering(),data=b.getChannelData(0);
@@ -63,9 +63,9 @@ async function probe(id,wave,name,value){
  brightness:Math.sqrt(diff/held.length)/(stats(held).rms||1),peak:stats(data).peak};
 }
 try{
- for(const wave of waves)results.push({bass:wave,...await render(AudioEngine,[1],{1:wave})});
- for(const wave of waves)results.push({upper:wave,...await render(AudioEngine,[2],{2:wave})});
- for(const bass of waves)for(const upper of waves)results.push({mix:[bass,upper],...await render(AudioEngine,[1,2],{1:bass,2:upper})});
+ for(const wave of waves)results.push({crystal:wave,...await render(AudioEngine,[1],{1:wave})});
+ for(const wave of waves)results.push({glass:wave,...await render(AudioEngine,[2],{2:wave})});
+ for(const crystal of waves)for(const glass of waves)results.push({mix:[crystal,glass],...await render(AudioEngine,[1,2],{1:crystal,2:glass})});
  results.push(await staged('sawtooth'));
  if(results.some(r=>r.peak>=.95||r.rms===0))throw Error('Silent or clipping mix');
  for(const id of [1,2])for(const name of ['attack','sustain','release','cutoff'])for(const value of (name==='sustain'?[1,5,10]:[0,.5,1]))controls.push(await probe(id,id===1?'triangle':'sawtooth',name,value));

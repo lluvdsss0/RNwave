@@ -91,10 +91,10 @@ try {
     })`);
     assert.equal(layout.scrollWidth, width, "Horizontal overflow");
     assert.equal(layout.panels.length, 2);
-    for (const { panel, waves, sliders, knobs } of layout.panels) {
+    for (const [index, { panel, waves, sliders, knobs }] of layout.panels.entries()) {
       assert.ok(Math.abs(panel.width / panel.height - 527 / 942) < .001, "Panel artwork stretches");
       assert.deepEqual(waves.map((wave) => wave.label), ["pulse", "sine", "sawtooth", "triangle"]);
-      assert.deepEqual(waves.filter((wave) => wave.selected === "true").map((wave) => wave.label), ["triangle"]);
+      assert.deepEqual(waves.filter((wave) => wave.selected === "true").map((wave) => wave.label), [index === 0 ? "sine" : "triangle"]);
       assert.deepEqual(sliders.map((slider) => slider.label), ["Volume", "Decay", "Tempo", "Release"]);
       assert.deepEqual(knobs, ["Distort", "Sub", "Gain", "Tone", "Res"]);
       for (const { rect: hit } of [...waves, ...sliders]) {
