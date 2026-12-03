@@ -1,197 +1,171 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+﻿import { useEffect, useRef, useState } from "react";
 import Knob from "./components/Knob";
-import Slider from "./components/Slider";
-import DrumModule from "./components/DrumModule";
+import Slider, { type SliderName } from "./components/Slider";
+import Turntable from "./components/Turntable";
 import ReferenceBrand from "./components/ReferenceBrand";
-import ReferencePanelTypography from "./components/ReferencePanelTypography";
 import ReferenceSwitchGlyph from "./components/ReferenceSwitchGlyph";
 import WaveSelector from "./components/WaveSelector";
 import WaveVisualizer from "./components/WaveVisualizer";
-import { AudioEngine, type SynthParameters, type VoiceId, type WaveType } from "./audio.js";
-import { createSynthController, KEYBOARD_NOTES as notes, KNOB_NAMES as knobNames } from "./script.js";
+import { AudioEngine, DEFAULT_MASTER_VOLUME, type SynthParameters, type VoiceId, type WaveType } from "./audio.js";
+import { createSynthController, KEYBOARD_NOTES, KNOB_NAMES } from "./script.js";
+import { referenceDefs, referenceMarkup } from "./referenceSvg";
 
+const voiceIds = [1, 2] as const;
+const voiceNames = { 1: "Crystal Drop", 2: "Glass Air" };
+const sliderNames: SliderName[] = ["volume", "decay", "tempo", "release"];
+const background = referenceMarkup(0, 1, 2, 3, 4, 5, 6);
+const panelArtwork = referenceMarkup(7);
 
-function VoicePanel({
-  id,
-  parameters,
-  wave,
-  onParameter,
-  onWave,
-}: {
+function VoicePanel({ id, parameters, wave, onParameter, onWave }: {
   id: VoiceId;
   parameters: SynthParameters;
-  wave: WaveType;
-  onParameter: <K extends keyof SynthParameters>(name: K, value: SynthParameters[K]) => void;
-  onWave: (value: WaveType) => void;
+  wave: AudioEngine["waves"][VoiceId];
+  onParameter: (name: keyof SynthParameters, value: number) => void;
+  onWave: (wave: WaveType) => void;
 }) {
-  const align = id === 1 ? "left" : "right";
-
   return (
-    <section className={`voice-panel voice-panel--${id}`} aria-label={`Voice ${id} controls`}>
-      <span className="voice-number">{id}</span>
-      <ReferencePanelTypography side={id} />
-
-      <div className="slider-stack">
-        <Slider label="Volume" value={parameters.volume} align={align} onChange={(value) => onParameter("volume", value)} />
-        <Slider label="Cutoff" value={parameters.cutoff} align={align} onChange={(value) => onParameter("cutoff", value)} />
-        <Slider label="Attack" value={parameters.attack} align={align} onChange={(value) => onParameter("attack", value)} />
-        <Slider label="Release" value={parameters.release} align={align} onChange={(value) => onParameter("release", value)} />
-      </div>
-
-      <div className="knob-bank" aria-label={`Voice ${id} sound controls`}>
-        {knobNames.map((name) => (
-          <Knob key={name} label={name} value={parameters[name]} onChange={(value) => onParameter(name, value)} />
-        ))}
-      </div>
-
-      <WaveSelector wave={wave} onWave={onWave} />
+    <section className={`voice-panel voice-panel--${id}`} aria-label={voiceNames[id]}>
+      <svg viewBox="40 40 527 942">
+        <g aria-hidden="true" dangerouslySetInnerHTML={{ __html: panelArtwork }} />
+        <g className="slider-stack">
+          {sliderNames.map((name) => (
+            <Slider key={name} name={name} value={parameters[name]} onChange={(value) => onParameter(name, value)} />
+          ))}
+        </g>
+        <g className="knob-bank">
+          {KNOB_NAMES.map((name) => (
+            <Knob key={name} name={name} value={parameters[name]} onChange={(value) => onParameter(name, value)} />
+          ))}
+        </g>
+        <WaveSelector wave={wave} onWave={onWave} />
+      </svg>
     </section>
   );
 }
 
 export default function App() {
-  const controller = useMemo(() => createSynthController(new AudioEngine()), []);
-  const [voices, setVoices] = useState<Record<VoiceId, SynthParameters>>({ 1: controller.engine.defaults(1), 2: controller.engine.defaults(2) });
-  const [waves, setWaves] = useState<Record<VoiceId, WaveType>>({ ...controller.engine.waves });
-  const [enabled, setEnabled] = useState<Record<VoiceId, boolean>>({ 1: false, 2: false });
-  const [drums, setDrums] = useState<boolean[]>([false, false, false, false, false]);
+  const [controller] = useState(() => createSynthController(new AudioEngine()));
+  const { engine } = controller;
+  const [parameters, setParameters] = useState(() => ({ ...engine.params }));
+  const [waves, setWaves] = useState(() => ({ ...engine.waves }));
+  const [enabled, setEnabled] = useState({ 1: false, 2: false });
+  const [drums, setDrums] = useState(false);
+  const [masterVolume, setMasterVolume] = useState(DEFAULT_MASTER_VOLUME);
   const [analyser, setAnalyser] = useState<AnalyserNode | null>(null);
-  const [transportStep, setTransportStep] = useState(-1);
   const [error, setError] = useState("");
   const activeNotes = useRef(new Set<string>());
 
-  const setParameter = useCallback(
-    <K extends keyof SynthParameters>(id: VoiceId, name: K, value: SynthParameters[K]) => {
-      setVoices((current) => ({ ...current, [id]: { ...current[id], [name]: value } }));
-      controller.setParameter(id, name, value);
-    },
-    [controller],
-  );
-
-  const toggleVoice = async (id: VoiceId) => {
+  async function runAudio(action: () => Promise<void>) {
     try {
-      if (enabled[id]) controller.disableVoice(id);
-      else await controller.enableVoice(id);
-      setEnabled((current) => ({ ...current, [id]: !current[id] }));
+      await action();
+      setEnabled({ 1: engine.enabledVoices.has(1), 2: engine.enabledVoices.has(2) });
+      setDrums(engine.enabledDrums.size > 0);
       setAnalyser(controller.analyser);
       setError("");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to start audio.");
     }
-  };
-
-  const toggleDrum = async (id: number) => {
-    try {
-      await controller.toggleDrum(id);
-      setDrums((current) => current.map((value, index) => (index === id ? !value : value)));
-      setAnalyser(controller.analyser);
-      setError("");
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Unable to start drum synthesis.");
-    }
-  };
-
-  const playNote = (key: string) => {
-    const normalized = key.toLowerCase();
-    if (!notes[normalized] || activeNotes.current.has(normalized)) return;
-    activeNotes.current.add(normalized);
-    void controller
-      .startNote(normalized, notes[normalized])
-      .then(() => setAnalyser(controller.analyser))
-      .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "Unable to play note."));
-  };
-
-  useEffect(() => controller.onStep(setTransportStep), [controller]);
+  }
 
   useEffect(() => {
-    const down = (event: KeyboardEvent) => {
-      if (!event.repeat && notes[event.key.toLowerCase()] && !(event.target instanceof HTMLInputElement)) {
+    const heldKeys = activeNotes.current;
+    function down(event: KeyboardEvent) {
+      if (event.repeat || event.altKey || event.ctrlKey || event.metaKey ||
+          (event.target instanceof HTMLElement && event.target.closest("input, textarea, [contenteditable=true]"))) return;
+      const key = event.key.toLowerCase();
+      if (/^[1-5]$/.test(key)) {
         event.preventDefault();
-        playNote(event.key);
+        void runAudio(() => controller.toggleDrum(Number(key) - 1));
+      } else if (Object.prototype.hasOwnProperty.call(KEYBOARD_NOTES, key) && !heldKeys.has(key)) {
+        event.preventDefault();
+        heldKeys.add(key);
+        void runAudio(() => controller.startNote(key, KEYBOARD_NOTES[key]));
       }
-    };
-    const up = (event: KeyboardEvent) => activeNotes.current.delete(event.key.toLowerCase());
+    }
+    const up = (event: KeyboardEvent) => heldKeys.delete(event.key.toLowerCase());
+    const clear = () => heldKeys.clear();
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);
+    window.addEventListener("blur", clear);
     return () => {
       window.removeEventListener("keydown", down);
       window.removeEventListener("keyup", up);
-      controller.stopAll();
+      window.removeEventListener("blur", clear);
       controller.dispose();
     };
   }, [controller]);
 
   return (
     <main className="synth-shell">
-      <ReferenceBrand />
-
-      <VoicePanel
-        id={1}
-        parameters={voices[1]}
-        wave={waves[1]}
-        onParameter={(name, value) => setParameter(1, name, value)}
-        onWave={(value) => {
-          setWaves((current) => ({ ...current, 1: value }));
-          controller.setWave(1, value);
-        }}
+      <svg aria-hidden="true" className="reference-defs" width={0} height={0} dangerouslySetInnerHTML={{ __html: referenceDefs }} />
+      <svg
+        aria-hidden="true"
+        className="synth-background"
+        viewBox="0 0 1680 1024"
+        preserveAspectRatio="xMidYMin slice"
+        dangerouslySetInnerHTML={{ __html: background }}
       />
 
-      <section className="center-stage" aria-label="Transport">
-        <div className="wave-position">
-          <WaveVisualizer active={Object.values(enabled).some(Boolean) || drums.some(Boolean)} analyser={analyser} />
-        </div>
-        <div className="voice-switches">
-          <button
-            type="button"
-            aria-label="Voice 1"
-            aria-pressed={enabled[1]}
-            className={enabled[1] ? "is-active" : ""}
-            onClick={() => void toggleVoice(1)}
-          >
-            <ReferenceSwitchGlyph type="one" />
-          </button>
-          <button
-            type="button"
-            aria-label="Voice 2"
-            aria-pressed={enabled[2]}
-            className={enabled[2] ? "is-active" : ""}
-            onClick={() => void toggleVoice(2)}
-          >
-            <ReferenceSwitchGlyph type="two" />
-          </button>
-        </div>
+      <header className="center-heading">
+        <h1 className="sr-only">RNwave</h1>
+        <ReferenceBrand />
+        <div className="wave-position"><WaveVisualizer analyser={analyser} /></div>
+      </header>
+
+      <section className="voice-switches" aria-label="Voice switches">
+        <svg viewBox="711 480 258 65">
+          {voiceIds.map((id) => {
+            const x = id === 1 ? 711 : 845;
+            return (
+              <g className={`voice-switch voice-switch--${id}`} key={id}>
+                <ReferenceSwitchGlyph id={id} />
+                {enabled[id] && <rect className="voice-switch__active" x={x + 2} y={482} width={120} height={61} rx={8} />}
+                <foreignObject x={x} y={480} width={124} height={65}>
+                  <button
+                    className="vector-button"
+                    type="button"
+                    aria-label={`Voice ${id}`}
+                    aria-description={voiceNames[id]}
+                    aria-pressed={enabled[id]}
+                    title={voiceNames[id]}
+                    onClick={() => void runAudio(() => controller.toggleVoice(id))}
+                  />
+                </foreignObject>
+              </g>
+            );
+          })}
+        </svg>
       </section>
 
-      <VoicePanel
-        id={2}
-        parameters={voices[2]}
-        wave={waves[2]}
-        onParameter={(name, value) => setParameter(2, name, value)}
-        onWave={(value) => {
-          setWaves((current) => ({ ...current, 2: value }));
-          controller.setWave(2, value);
+      {voiceIds.map((id) => (
+        <VoicePanel
+          key={id}
+          id={id}
+          parameters={parameters[id]}
+          wave={waves[id]}
+          onParameter={(name, value) => {
+            controller.setParameter(id, name, value);
+            setParameters({ 1: { ...engine.params[1] }, 2: { ...engine.params[2] } });
+          }}
+          onWave={(wave) => {
+            controller.setWave(id, wave);
+            setWaves({ ...engine.waves });
+          }}
+        />
+      ))}
+
+      <Turntable
+        playing={enabled[1] || enabled[2] || drums}
+        drums={drums}
+        volume={masterVolume}
+        tempo={parameters[1].tempo}
+        onPlay={() => void runAudio(() => controller.togglePlayback())}
+        onDrums={() => void runAudio(() => controller.toggleDrums())}
+        onVolume={(value) => {
+          controller.setMasterVolume(value);
+          setMasterVolume(value);
         }}
       />
-
-      <DrumModule active={drums} step={transportStep} onToggle={(id) => void toggleDrum(id)} />
-
-      <div className="keyboard" aria-label="Playable keyboard">
-        {Object.keys(notes).map((key) => (
-          <button
-            className="keyboard__key"
-            key={key}
-            type="button"
-            aria-label={`Play note ${key}`}
-            onPointerDown={(event) => {
-              event.currentTarget.setPointerCapture(event.pointerId);
-              playNote(key);
-            }}
-            onPointerUp={() => activeNotes.current.delete(key)}
-          >
-            {key.toUpperCase()}
-          </button>
-        ))}
-      </div>
 
       {error && <p className="audio-error" role="alert">{error}</p>}
     </main>

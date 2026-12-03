@@ -1,6 +1,5 @@
-// Настройки существующих элементов интерфейса. Новые элементы не создаются.
-export const WAVE_TYPES = ["pulse", "sawtooth", "square", "triangle"];
-export const KNOB_NAMES = ["drive", "sub", "punch", "pattern", "sustain"];
+export const WAVE_TYPES = ["pulse", "sine", "sawtooth", "triangle"];
+export const KNOB_NAMES = ["drive", "sub", "gain", "tone", "res"];
 export const KEYBOARD_NOTES = {
   a: 261.63,
   w: 277.18,
@@ -24,13 +23,15 @@ export const KEYBOARD_NOTES = {
 // from buttons/sliders/knobs to AudioEngine, so a React re-render cannot create
 // another instrument, duplicate a loop, or leave a stale callback connected.
 export function createSynthController(engine) {
-  // Сохраняем только выбор волн. Старый sine мигрируется движком в square.
   const saveWaves = () => {
     try { globalThis.localStorage?.setItem("rnwave.waves", JSON.stringify(engine.waves)); } catch { /* Storage may be disabled. */ }
   };
   try {
     const saved = JSON.parse(globalThis.localStorage?.getItem("rnwave.waves") || "{}");
-    for (const id of [1, 2]) if (typeof saved?.[id] === "string") engine.setWave(id, saved[id]);
+    for (const id of [1, 2]) {
+      const wave = saved?.[id] === "square" ? "pulse" : saved?.[id];
+      if (WAVE_TYPES.includes(wave)) engine.setWave(id, wave);
+    }
     saveWaves();
   } catch { /* Invalid old settings fall back to the instrument defaults. */ }
   return {
@@ -44,8 +45,17 @@ export function createSynthController(engine) {
     disableVoice(id) {
       engine.disableVoice(id);
     },
+    toggleVoice(id) {
+      return engine.toggleVoice(id);
+    },
     toggleDrum(id) {
       return engine.toggleDrum(id);
+    },
+    toggleDrums() {
+      return engine.toggleDrums();
+    },
+    togglePlayback() {
+      return engine.togglePlayback();
     },
     startNote(id, frequency) {
       return engine.startNote(id, frequency);
@@ -59,6 +69,9 @@ export function createSynthController(engine) {
     },
     setParameter(id, name, value) {
       engine.setParameter(id, name, value);
+    },
+    setMasterVolume(value) {
+      engine.setMasterVolume(value);
     },
     onStep(listener) {
       return engine.onStep(listener);

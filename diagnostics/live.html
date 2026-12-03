@@ -1,6 +1,49 @@
 <!doctype html><pre id="result">running</pre><script type="module">
 import {AudioEngine} from '../src/audio.js';
 const results=[];
+const switches=[];
+
+function harmonic(data,frequency,start,end){
+ let re=0,im=0;
+ for(let i=Math.round(start*48000);i<Math.round(end*48000);i++){
+  const phase=2*Math.PI*frequency*i/48000;
+  re+=data[i]*Math.cos(phase);
+  im+=data[i]*Math.sin(phase);
+ }
+ return Math.hypot(re,im);
+}
+
+async function switchWave(id){
+ const ctx=new OfflineAudioContext(2,48000,48000);
+ globalThis.AudioContext=function(){return ctx;};
+ const e=new AudioEngine();
+ e.setWave(id,'sine');
+ e.setParameter(id,'sustain',10);
+ e.setParameter(id,'attack',0);
+ e.getContext();
+ const bus=e.buses.get(id);
+ bus.gate.gain.value=1;
+ bus.chorusSend.gain.value=0;
+ bus.delaySend.gain.value=0;
+ const note=e.playNote(id,300,.8,.02,.7);
+ const first=ctx.suspend(.3),second=ctx.suspend(.42);
+ const rendering=ctx.startRendering();
+ await first;
+ const time=ctx.currentTime;
+ e.setWave(id,'sawtooth');
+ await ctx.resume();
+ await second;
+ const current={sine:note.waveGains.sine.gain.value,sawtooth:note.waveGains.sawtooth.gain.value};
+ await ctx.resume();
+ const data=(await rendering).getChannelData(0);
+ const ratio=(from,to)=>harmonic(data,900,from,to)/harmonic(data,300,from,to);
+ let maxJump=0;
+ for(let i=Math.floor(time*48000)-96;i<Math.floor(time*48000)+192;i++){
+  maxJump=Math.max(maxJump,Math.abs(data[i]-data[i-1]));
+ }
+ return {id,before:ratio(.15,.25),after:ratio(.46,.56),current,maxJump};
+}
+
 try{
  for(const id of [1,2]){
   const ctx=new OfflineAudioContext(2,48000*2.2,48000);
@@ -19,7 +62,8 @@ try{
   await ctx.resume();const buffer=await rendering;
   const data=buffer.getChannelData(0);let tail=0;for(let i=48000;i<48000*1.2;i++)tail+=data[i]**2;
   results.push({id,before,after,cutoff,target:e.cutoffFrequency(id,0),timeline,stop,tailRms:Math.sqrt(tail/(48000*.2))});
+  switches.push(await switchWave(id));
  }
- document.querySelector('#result').textContent=JSON.stringify({ok:true,results});
+ document.querySelector('#result').textContent=JSON.stringify({ok:true,results,switches});
 }catch(e){document.querySelector('#result').textContent=JSON.stringify({ok:false,error:e.stack});}
 </script>

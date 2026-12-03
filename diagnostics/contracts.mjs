@@ -18,5 +18,11 @@ for(let bp=1;bp<=10;bp++)for(let up=1;up<=10;up++){
 for(const pattern of drumPatterns){assert.ok(pattern.some(s=>s>=64),'Silent second drum pass');assert.ok(pattern.every(s=>s>=0&&s<PHRASE_STEPS));}
 const {e}=score(1,1);e.context.currentTime=PHRASE_STEPS*e.stepDuration();e.nextStepTime=(PHRASE_STEPS-1)*e.stepDuration();e.step=PHRASE_STEPS-1;const timer=setTimeout;globalThis.setTimeout=()=>0;try{e.scheduleAhead();}finally{globalThis.setTimeout=timer;}assert.equal(e.step,1);
 e.schedulerId=1;e.ready=async()=>e.context;const before={step:e.step,time:e.nextStepTime};await e.enableVoice(2);assert.deepEqual({step:e.step,time:e.nextStepTime},before);
-e.setWave(1,'sine');assert.equal(e.waves[1],'square');for(const id of [1,2]){assert.ok(e.envelopeTimes(id).attack>0);for(let drive=1;drive<=10;drive++)assert.ok(e.driveMix(drive,id).dry>=.62);}
-console.log('8 bars / 128 steps, Em-C-G-D x2; 49 bass hits, 28 upper gestures, triads, development, all 100 Pattern pairs, drums and cycle join: passed.');
+e.setWave(1,'sine');assert.equal(e.waves[1],'sine');
+e.setWave(1,'square');assert.equal(e.waves[1],'square');
+for(const id of [1,2]){assert.ok(e.envelopeTimes(id).attack>0);for(let drive=1;drive<=10;drive++)assert.ok(e.driveMix(drive,id).dry>=.62);}
+e.setParameter(2,'tempo',144);
+assert.equal(e.stepDuration(),60/144/4);
+assert.equal(e.params[1].tempo,e.params[2].tempo);
+assert.deepEqual({step:e.step,time:e.nextStepTime},before);
+console.log('8 bars / 128 steps, Em-C-G-D x2; 49 Crystal Drop events, 28 Glass Air events, triads, all 100 Pattern pairs, drums, shared tempo and cycle join: passed.');

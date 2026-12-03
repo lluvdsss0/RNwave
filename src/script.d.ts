@@ -5,11 +5,15 @@ export interface SynthController {
   readonly analyser: AnalyserNode | null;
   enableVoice(id: VoiceId): Promise<void>;
   disableVoice(id: VoiceId): void;
+  toggleVoice(id: VoiceId): Promise<void>;
   toggleDrum(id: number): Promise<void>;
+  toggleDrums(): Promise<void>;
+  togglePlayback(): Promise<void>;
   startNote(id: string, frequency: number): Promise<void>;
   stopAll(): void;
-  setWave(id: VoiceId, type: WaveType | "sine"): void;
+  setWave(id: VoiceId, type: WaveType): void;
   setParameter<K extends keyof SynthParameters>(id: VoiceId, name: K, value: SynthParameters[K]): void;
+  setMasterVolume(value: number): void;
   onStep(listener: StepListener): () => void;
   dispose(): void;
 }
@@ -18,4 +22,5 @@ export declare function createSynthController(engine: AudioEngine): SynthControl
 
 export declare const WAVE_TYPES: readonly WaveType[];
 export declare const KEYBOARD_NOTES: Record<string, number>;
-export declare const KNOB_NAMES: readonly ("drive" | "sub" | "punch" | "pattern" | "sustain")[];
+export type KnobName = "drive" | "sub" | "gain" | "tone" | "res";
+export declare const KNOB_NAMES: readonly KnobName[];

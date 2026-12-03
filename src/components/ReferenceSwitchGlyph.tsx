@@ -1,25 +1,14 @@
-import referenceSvg from "../referenceSvg";
+import type { VoiceId } from "../audio.js";
+import { referenceMarkup } from "../referenceSvg";
 
-const sourceLines = referenceSvg.split(/\r?\n/);
-const toCurrentColor = (markup: string) => markup.replace(/fill="#[A-Fa-f0-9]+"/g, 'fill="currentColor"');
-const glyphs = {
-  // Keep the source contours, but compensate for their original side
-  // bearings so the visible path (not its whitespace) is centred in the
-  // switch rectangle.
-  one: { viewBox: "760 528 20 40", offset: "0.205 0.584", markup: toCurrentColor(sourceLines[35]) },
-  two: { viewBox: "892 532 28 36", offset: "0.642 2.606", markup: toCurrentColor(sourceLines[36]) },
-} as const;
+const switches = { 1: referenceMarkup(144, 145, 147), 2: referenceMarkup(146, 148) };
 
-export default function ReferenceSwitchGlyph({ type }: { type: keyof typeof glyphs }) {
-  const glyph = glyphs[type];
+export default function ReferenceSwitchGlyph({ id }: { id: VoiceId }) {
   return (
-    <svg
-      className={`reference-switch-glyph reference-switch-glyph--${type}`}
-      viewBox={glyph.viewBox}
-      preserveAspectRatio="xMidYMid meet"
+    <g
+      className="reference-switch-glyph"
       aria-hidden="true"
-    >
-      <g transform={`translate(${glyph.offset})`} dangerouslySetInnerHTML={{ __html: glyph.markup }} />
-    </svg>
+      dangerouslySetInnerHTML={{ __html: switches[id] }}
+    />
   );
 }

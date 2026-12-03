@@ -1,21 +1,18 @@
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
-import ReferenceKnobArtwork from "./ReferenceKnobArtwork";
-
-interface KnobProps {
-  label: string;
-  value: number;
-  onChange: (value: number) => void;
-}
+﻿import { useEffect, useRef, type PointerEvent } from "react";
+import type { KnobName } from "../script.js";
+import ReferenceKnobArtwork, { knobDesigns } from "./ReferenceKnobArtwork";
 
 const LAST_STEP = 10;
 const KNOB_START_ANGLE = 22;
 const DEGREES_PER_STEP = 35;
+const HIT_RADIUS = 50;
 
 function clampStep(value: number) {
   return Math.min(LAST_STEP, Math.max(1, Math.round(value)));
 }
 
 interface DragState {
+  pointer: number;
   centerX: number;
   centerY: number;
   lastAngle: number;
@@ -23,14 +20,16 @@ interface DragState {
   lastStep: number;
 }
 
-export default function Knob({ label, value, onChange }: KnobProps) {
-  const displayLabel = label[0].toUpperCase() + label.slice(1);
+export default function Knob({ name, value, onChange }: {
+  name: KnobName;
+  value: number;
+  onChange: (value: number) => void;
+}) {
+  const { label, x, y } = knobDesigns[name];
   const drag = useRef<DragState | null>(null);
   const faceRef = useRef<HTMLButtonElement>(null);
-  const [dragStep, setDragStep] = useState<number | null>(null);
   const step = clampStep(value);
-  const displayStep = dragStep ?? step;
-  const angle = KNOB_START_ANGLE + (displayStep - 1) * DEGREES_PER_STEP;
+  const angle = KNOB_START_ANGLE + (step - 1) * DEGREES_PER_STEP;
 
   useEffect(() => {
     const face = faceRef.current;
@@ -44,85 +43,72 @@ export default function Knob({ label, value, onChange }: KnobProps) {
     return () => face.removeEventListener("wheel", onWheel);
   }, [onChange, step]);
 
-  function onPointerDown(event: ReactPointerEvent<HTMLButtonElement>) {
+  function onPointerDown(event: PointerEvent<HTMLButtonElement>) {
+    if (event.button !== 0 || drag.current) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     const bounds = event.currentTarget.getBoundingClientRect();
     const centerX = bounds.left + bounds.width / 2;
     const centerY = bounds.top + bounds.height / 2;
-
     drag.current = {
+      pointer: event.pointerId,
       centerX,
       centerY,
       lastAngle: Math.atan2(event.clientY - centerY, event.clientX - centerX) * (180 / Math.PI),
-      position: displayStep - 1,
-      lastStep: displayStep,
+      position: step - 1,
+      lastStep: step,
     };
   }
 
-  function onPointerMove(event: ReactPointerEvent<HTMLButtonElement>) {
-    const currentDrag = drag.current;
-    if (!currentDrag) return;
+  function onPointerMove(event: PointerEvent<HTMLButtonElement>) {
+    const pointer = drag.current;
+    if (!pointer || pointer.pointer !== event.pointerId) return;
 
-    const pointerAngle = Math.atan2(
-      event.clientY - currentDrag.centerY,
-      event.clientX - currentDrag.centerX,
-    ) * (180 / Math.PI);
-    let angleDelta = pointerAngle - currentDrag.lastAngle;
-    if (angleDelta > 180) angleDelta -= 360;
-    if (angleDelta < -180) angleDelta += 360;
-    currentDrag.lastAngle = pointerAngle;
+    const angleAtPointer = Math.atan2(event.clientY - pointer.centerY, event.clientX - pointer.centerX) * (180 / Math.PI);
+    const delta = (angleAtPointer - pointer.lastAngle + 540) % 360 - 180;
+    pointer.lastAngle = angleAtPointer;
+    pointer.position = Math.min(LAST_STEP - 1, Math.max(0, pointer.position + delta / DEGREES_PER_STEP));
 
-    if (angleDelta === 0) return;
-    currentDrag.position = Math.min(
-      LAST_STEP - 1,
-      Math.max(0, currentDrag.position + angleDelta / DEGREES_PER_STEP),
-    );
-
-    const nextStep = clampStep(currentDrag.position + 1);
-    if (nextStep === currentDrag.lastStep) return;
-
-    currentDrag.lastStep = nextStep;
-    setDragStep(nextStep);
-    onChange(nextStep);
+    const next = clampStep(pointer.position + 1);
+    if (next === pointer.lastStep) return;
+    pointer.lastStep = next;
+    onChange(next);
   }
 
-  function onPointerEnd() {
-    drag.current = null;
-    window.setTimeout(() => setDragStep(null), 0);
+  function onPointerEnd(event: PointerEvent<HTMLButtonElement>) {
+    if (event.pointerId === drag.current?.pointer) drag.current = null;
   }
 
   return (
-    <div className="knob">
-      <button
-        ref={faceRef}
-        className="knob__face"
-        type="button"
-        role="slider"
-        aria-label={`${displayLabel} ${step}`}
-        aria-valuemin={1}
-        aria-valuemax={LAST_STEP}
-        aria-valuenow={step}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerEnd}
-        onPointerCancel={onPointerEnd}
-        onLostPointerCapture={onPointerEnd}
-        onKeyDown={(event) => {
-          if (event.key === "ArrowUp" || event.key === "ArrowRight") onChange(Math.min(LAST_STEP, step + 1));
-          if (event.key === "ArrowDown" || event.key === "ArrowLeft") onChange(Math.max(1, step - 1));
-        }}
-      >
-        <ReferenceKnobArtwork label={label} />
-        <span className="knob__inner" aria-hidden="true" />
-        <span
-          className="knob__rotor"
-          style={{ transform: `rotate(${angle}deg)` } as CSSProperties}
-          aria-hidden="true"
-        >
-          <span className="knob__pointer" />
-          <span className="knob__label">{displayLabel}</span>
-        </span>
-      </button>
-    </div>
+    <g className="knob">
+      <ReferenceKnobArtwork name={name} angle={angle} />
+      <foreignObject x={x - HIT_RADIUS} y={y - HIT_RADIUS} width={2 * HIT_RADIUS} height={2 * HIT_RADIUS}>
+        <button
+          ref={faceRef}
+          className="knob__face vector-button"
+          type="button"
+          role="slider"
+          aria-label={label}
+          aria-valuemin={1}
+          aria-valuemax={LAST_STEP}
+          aria-valuenow={step}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerEnd}
+          onPointerCancel={onPointerEnd}
+          onLostPointerCapture={onPointerEnd}
+          onKeyDown={(event) => {
+            const values: Record<string, number> = {
+              ArrowUp: step + 1, ArrowRight: step + 1,
+              ArrowDown: step - 1, ArrowLeft: step - 1,
+              Home: 1, End: LAST_STEP,
+            };
+            const next = values[event.key];
+            if (next === undefined) return;
+            event.preventDefault();
+            onChange(clampStep(next));
+          }}
+        />
+      </foreignObject>
+    </g>
   );
 }

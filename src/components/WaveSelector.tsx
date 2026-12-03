@@ -1,26 +1,47 @@
-import type { WaveType } from "../audio.js";
+﻿import type { AudioEngine, WaveType } from "../audio.js";
+import { referenceMarkup } from "../referenceSvg";
+import { WAVE_TYPES } from "../script.js";
 
-// Rectangles and top-left rotation pivots from ref/Desktop - 10.svg,
-// expressed relative to the panel's (44,39) origin. Both panels share them.
-const tiles: { type: WaveType; x: number; y: number; width: number; angle: number }[] = [
-  { type: "pulse", x: 142.604, y: 748.328, width: 240, angle: 3.11348 },
-  { type: "sawtooth", x: 111.038, y: 797.397, width: 300, angle: -1.73665 },
-  { type: "square", x: 152.813, y: 823.831, width: 219, angle: 3.6736 },
-  { type: "triangle", x: 125.859, y: 875.22, width: 271, angle: -2.67686 },
-];
+const tiles = {
+  pulse: { x: 206, y: 717, width: 180.203, angle: 3.11348, artwork: referenceMarkup(9, 10), marker: [24, -170] },
+  sine: { x: 231.133, y: 769.317, width: 139.017, angle: 5.48506, artwork: referenceMarkup(13, 14), marker: [47, -115] },
+  sawtooth: { x: 163, y: 833.452, width: 280.665, angle: -1.73665, artwork: referenceMarkup(86, 87), marker: [-15, -60] },
+  triangle: { x: 179, y: 890, width: 254.8, angle: -2.67686, artwork: referenceMarkup(90, 91), marker: [0, 0] },
+};
 
-export default function WaveSelector({ wave, onWave }: { wave: WaveType; onWave: (wave: WaveType) => void }) {
+const markerArtwork = referenceMarkup(94);
+
+export default function WaveSelector({ wave, onWave }: {
+  wave: AudioEngine["waves"][1];
+  onWave: (wave: WaveType) => void;
+}) {
+  const [markerX, markerY] = tiles[wave === "square" ? "pulse" : wave].marker;
   return (
-    <div className="wave-selector">
-      <svg className="wave-selector__buttons" viewBox="0 0 523 945" preserveAspectRatio="none" aria-label="Wave type">
-        {tiles.map(({ type, x, y, width, angle }) => (
-          <foreignObject key={type} x={x} y={y} width={width} height={35}
-            transform={`rotate(${angle} ${x} ${y})`} overflow="visible">
-            <button type="button" className={`wave-button wave-button--${type} ${wave === type ? "is-active" : ""}`}
-              aria-pressed={wave === type} onClick={() => onWave(type)}>{type}</button>
-          </foreignObject>
-        ))}
-      </svg>
-    </div>
+    <g className="wave-selector" role="group" aria-label="Wave type">
+      {WAVE_TYPES.map((type) => {
+        const { x, y, width, angle, artwork } = tiles[type];
+        return (
+          <g className={`wave-tile wave-tile--${type}`} key={type}>
+            <g className="wave-tile__artwork" aria-hidden="true" dangerouslySetInnerHTML={{ __html: artwork }} />
+            <foreignObject x={x} y={y} width={width} height={60.7331} transform={`rotate(${angle} ${x} ${y})`}>
+              <button
+                type="button"
+                className={`wave-button vector-button wave-button--${type}`}
+                aria-pressed={wave === type}
+                onClick={() => onWave(type)}
+              >
+                <span className="sr-only">{type}</span>
+              </button>
+            </foreignObject>
+          </g>
+        );
+      })}
+      <g
+        className="wave-selector__marker"
+        aria-hidden="true"
+        transform={`translate(${markerX} ${markerY})`}
+        dangerouslySetInnerHTML={{ __html: markerArtwork }}
+      />
+    </g>
   );
 }

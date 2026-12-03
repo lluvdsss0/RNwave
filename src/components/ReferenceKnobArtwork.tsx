@@ -1,23 +1,25 @@
-import referenceSvg, { scopeReferenceMarkup } from "../referenceSvg";
+import type { KnobName } from "../script.js";
+import { referenceMarkup } from "../referenceSvg";
 
-const sourceLines = referenceSvg.split(/\r?\n/);
-const designs: Record<string, { numberLine: number; viewBox: string }> = {
-  drive: { numberLine: 70, viewBox: "144.4275 395.3155 153.329 153.329" },
-  sub: { numberLine: 82, viewBox: "313.6615 395.3155 153.329 153.329" },
-  punch: { numberLine: 94, viewBox: "59.0775 565.0765 153.329 153.329" },
-  pattern: { numberLine: 106, viewBox: "228.3105 565.0775 153.329 153.329" },
-  sustain: { numberLine: 118, viewBox: "397.5455 565.0775 153.329 153.329" },
-};
+export const knobDesigns = {
+  drive: { label: "Distort", x: 218.009, y: 479.761, start: 17 },
+  sub: { label: "Sub", x: 391.509, y: 479.761, start: 22 },
+  gain: { label: "Gain", x: 130.822, y: 605.238, start: 27 },
+  tone: { label: "Tone", x: 304.298, y: 605.238, start: 32 },
+  res: { label: "Res", x: 477.794, y: 605.238, start: 37 },
+} as const;
 
-export default function ReferenceKnobArtwork({ label }: { label: string }) {
-  const design = designs[label] ?? designs.drive;
+export default function ReferenceKnobArtwork({ name, angle }: { name: KnobName; angle: number }) {
+  const { x, y, start } = knobDesigns[name];
   return (
-    <svg
-      className="knob__reference-art"
-      viewBox={design.viewBox}
-      preserveAspectRatio="none"
-      aria-hidden="true"
-      dangerouslySetInnerHTML={{ __html: scopeReferenceMarkup(sourceLines[design.numberLine], `knob-scale-${label}`) }}
-    />
+    <g className="knob__artwork" aria-hidden="true">
+      <g dangerouslySetInnerHTML={{ __html: referenceMarkup(start, start + 1, start + 2) }} />
+      <g
+        className="knob__rotor"
+        transform={`rotate(${angle} ${x} ${y})`}
+        dangerouslySetInnerHTML={{ __html: referenceMarkup(start + 3) }}
+      />
+      <g className="knob__caption" dangerouslySetInnerHTML={{ __html: referenceMarkup(start + 4) }} />
+    </g>
   );
 }

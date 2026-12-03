@@ -1,9 +1,12 @@
-import referenceSvg from "../ref/Desktop - 10.svg?raw";
+import source from "../ref/Ностальгический 2010.svg?raw";
 
-export function scopeReferenceMarkup(markup: string, prefix: string) {
-  return markup
-    .replace(/id="((?:stroke|filter)[^"]+)"/g, `id="${prefix}-$1"`)
-    .replace(/#((?:stroke|filter)[A-Za-z0-9_.-]+)/g, `#${prefix}-$1`);
+// Keep the outlined lettering and Figma blur layers from the checked-in
+// artwork. Components use the children of the drawing group in paint order.
+const reference = new DOMParser().parseFromString(source, "image/svg+xml").documentElement;
+const drawing = Array.from(reference.children[0].children, (element) => element.outerHTML);
+
+export const referenceDefs = reference.querySelector("defs")?.outerHTML ?? "";
+
+export function referenceMarkup(...indices: number[]) {
+  return indices.map((index) => drawing[index]).join("");
 }
-
-export default referenceSvg;
