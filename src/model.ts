@@ -37,7 +37,7 @@ export function initial(notes:Note[]):Project {
     3:channel('sine',0), 4:channel('pulse',0)
   }}
 }
-export const sessionKey = 'rnwave.studio.v2'
+export const sessionKey = 'rnwave.studio.v3'
 const unit = (v:number) => Number.isFinite(v) && v >= 0 && v <= 1
 export function parseProject(json:string):Project {
   const p:Project=JSON.parse(json)

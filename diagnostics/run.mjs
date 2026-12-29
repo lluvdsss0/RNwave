@@ -3,7 +3,42 @@ import {testSequence,testFromEmpty} from './sequence.mjs'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 
-const session=p=>p.evaluate(()=>JSON.parse(localStorage.getItem('rnwave.studio.v2')))
+const session=p=>p.evaluate(()=>JSON.parse(localStorage.getItem('rnwave.studio.v3')))
+async function checkDownload(page) {
+  const before=await session(page)
+  await page.getByRole('button',{name:'file',exact:true}).click()
+  const items=page.locator('.dropdown button')
+  assert.deepEqual(await items.allTextContents(),['save melody'])
+  assert.equal(await page.locator('input[type=file]').count(),0)
+  const download=page.waitForEvent('download',{timeout:90000})
+  await items.click()
+  const file=await download
+  assert.ok(file.suggestedFilename().endsWith('.wav'))
+  const data=await readFile(await file.path())
+  assert.equal(data.toString('ascii',0,4),'RIFF')
+  assert.equal(data.toString('ascii',8,12),'WAVE')
+  assert.equal(data.readUInt32LE(4),data.length-8)
+  assert.equal(data.readUInt16LE(22),2)
+  assert.equal(data.readUInt32LE(24),44100)
+  assert.equal(data.readUInt16LE(34),16)
+  const seconds=(before.mode==='manual'?4:84)*240/before.bpm
+  assert.equal(data.length,44+4*Math.round(44100*seconds))
+  assert.ok(data.subarray(44).some(sample=>sample!==0),'Empty WAV')
+  assert.deepEqual(await session(page),before)
+  console.log('Downloaded',file.suggestedFilename(),data.length,'bytes')
+}
+
+async function migrate(page,old) {
+  await page.evaluate(project=>{
+    localStorage.removeItem('rnwave.studio.v3')
+    localStorage.setItem('rnwave.studio.v2',JSON.stringify(project))
+  },old)
+  await page.reload()
+  await page.waitForFunction(()=>!!localStorage.getItem('rnwave.studio.v3'))
+  assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem('rnwave.studio.v2'))),old)
+  return session(page)
+}
+
 await check(async open=>{
   const page=await open(1086,1448)
   const click=selector=>page.locator(selector).click()
@@ -63,27 +98,18 @@ await check(async open=>{
   await menu('sound','effects')
   await page.locator('dialog input').first().press('ArrowRight')
   await page.keyboard.press('Escape')
-  const download=page.waitForEvent('download')
-  await menu('file','save JSON')
-  const saved=await readFile(await (await download).path())
-  assert.deepEqual(JSON.parse(saved.toString()),await session(page))
-  page.on('dialog',d=>d.accept())
-  await menu('file','new project')
-  await page.waitForFunction(()=>JSON.parse(localStorage.getItem('rnwave.studio.v2')).notes.length===0)
-  assert.deepEqual((await session(page)).notes,[])
-  await page.locator('input[type=file]').setInputFiles({name:'RNwave.json',mimeType:'application/json',buffer:saved})
-  await page.waitForFunction(()=>JSON.parse(localStorage.getItem('rnwave.studio.v2')).notes.length>0)
-  assert.deepEqual(await session(page),JSON.parse(saved.toString()))
-  await menu('file','reset demo')
-  await page.waitForFunction(()=>JSON.parse(localStorage.getItem('rnwave.studio.v2')).bpm===112)
-  assert.deepEqual(await session(page),starter)
+  await checkDownload(page)
+  const custom={...await session(page),notes:starter.notes.slice(0,3)}
+  assert.deepEqual(await migrate(page,custom),custom)
+  assert.deepEqual(await migrate(page,{...starter,notes:[]}),starter)
+  await checkDownload(page)
   await click('.titlebar button:last-child')
   await click('.restore')
   await menu('help','как играть')
   await page.keyboard.press('Escape')
   assert.equal(await page.getByRole('alert').count(),0)
   await page.close()
-  console.log('Transport, CD, wave changes, controls, menus, save/restore passed.')
+  console.log('Transport, CD, wave changes, controls, menus, WAV export and session migration passed.')
   const testPage=await open(1086,1448)
   await testSequence(testPage)
   await testPage.close()

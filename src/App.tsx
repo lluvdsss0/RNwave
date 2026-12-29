@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { initial, names, parseProject, sessionKey, voices, type Channel, type Note, type Project, type Voice } from './model'
 import { starterNotes } from './score'
+import { renderWav } from './exportWav'
 import { Transport } from './transport'
 import { Player } from './Player'
 import { Meter, Strip, WaveTabs } from './Controls'
@@ -16,20 +17,19 @@ function initSession() {
   try {
     const data=localStorage.getItem(sessionKey)
     if(data)return parseProject(data)
+    // The old 'new project' command persisted an empty score. Import v2
+    // once, keeping the previous save intact and any mixing changes.
+    const previous=localStorage.getItem('rnwave.studio.v2')
+    if(previous){
+      const p=parseProject(previous)
+      return p.notes.length ? p : {...p,notes:starterNotes()}
+    }
   } catch { /* The browser may disable storage or hold an obsolete save. */ }
   return initial(starterNotes())
 }
 function withNotes(h:History,notes:Note[]):History {
   return {past:[...h.past.slice(-63),h.project.notes],project:{...h.project,notes},future:[]}
 }
-function save(p:Project){
-  const a=document.createElement('a')
-  a.href=URL.createObjectURL(new Blob([JSON.stringify(p,null,2)],{type:'application/json'}))
-  a.download='RNwave.json'
-  a.click()
-  setTimeout(()=>URL.revokeObjectURL(a.href),3000)
-}
-
 function Modal({title,children,close}:{title:Panel,children:ReactNode,close:()=>void}){
   const ref=useRef<HTMLDialogElement>(null)
   useEffect(()=>{
@@ -58,7 +58,7 @@ export default function App(){
   const [fold,collapse]=useState<Voice[]>([])
   const [display,setDisplay]=useState<'open'|'wide'|'hidden'|'closed'>('open')
   const [rate,setRate]=useState(0)
-  const file=useRef<HTMLInputElement>(null)
+  const [saving,setSaving]=useState(false)
   const octave=useRef<number|null>(null)
   const channel=project.channels[voice]
   const hidden=display==='hidden'||display==='closed'
@@ -77,7 +77,7 @@ export default function App(){
   useLayoutEffect(()=>{transport.update(project)},[project,transport])
   useEffect(()=>{
     try { localStorage.setItem(sessionKey,JSON.stringify(project)) }
-    catch { setError('Автосохранение недоступно. Сохраните проект через file → save JSON.') }
+    catch { setError('Автосохранение недоступно. До закрытия страницы скачайте звук через file → save melody.') }
   },[project])
 
   useEffect(()=>{
@@ -125,14 +125,32 @@ export default function App(){
     return ()=>clearInterval(tick)
   },[transport])
 
-  function replace(next:Project){
-    if(!confirm('Заменить текущий проект? Сохраните нужную версию через file → save JSON.'))return
-    transport.stop()
-    update({project:next,past:[],future:[]})
-    selectVoice(1);selectBar(next.notes.length ? 1 : 0);collapse([])
+  async function saveMelody(){
+    if(saving)return
+    setSaving(true)
+    setError('')
+    try{
+      const wav=await renderWav(project)
+      const link=document.createElement('a')
+      const url=URL.createObjectURL(wav)
+      link.href=url
+      link.download='RNwave-'+project.mode+'-'+project.bpm+'bpm.wav'
+      document.body.append(link)
+      try { link.click() }
+      finally {
+        link.remove()
+        setTimeout(()=>URL.revokeObjectURL(url),60000)
+      }
+    }catch(error){
+      setError(error instanceof Error && !(error instanceof DOMException)
+        ? error.message : 'Не удалось сохранить мелодию. Попробуйте ещё раз.')
+    }finally{
+      setSaving(false)
+    }
   }
+
   const commands:Record<typeof menus[number],Command[]>={
-    file:[['new project',()=>replace(initial([]))],['save JSON',()=>save(project)],['open JSON',()=>file.current?.click()],['reset demo',()=>replace(initial(starterNotes()))]],
+    file:[['save melody',saveMelody,saving]],
     edit:[['sequence',()=>setPanel('sequence')],['undo',undo,!past.length],['redo',redo,!future.length]],
     view:[['restore panels',()=>collapse([])],['window size',()=>setDisplay(display==='wide'?'open':'wide')]],
     sound:[[project.echo?'✓ echo':'echo',()=>patch({echo:!project.echo})],['effects',()=>setPanel('effects')],['new variation',()=>patch({seed:(project.seed+1)>>>0})]],
@@ -151,15 +169,6 @@ export default function App(){
       {menu===key&&<div className="dropdown">{commands[key].map(([label,run,disabled])=>
         <button key={label} disabled={disabled} onClick={()=>{setMenu(undefined);run()}}>{label}</button>)}</div>}
     </div>)}</nav>
-    <input ref={file} type="file" hidden accept=".json,application/json" onChange={async e=>{
-      const f=e.currentTarget.files?.[0]
-      e.currentTarget.value=''
-      if(!f)return
-      try{
-        if(f.size>2000000)throw new Error()
-        replace(parseProject(await f.text()))
-      }catch{setError('Не удалось прочитать проект. Выберите JSON, сохранённый в RNwave.')}
-    }}/>
     <div className="workspace">
       <Player transport={transport} project={project} voice={voice} patch={patch} bar={bar} openBar={i=>{selectBar(i);setPanel('sequence')}}/>
       <WaveTabs wave={channel.wave} set={wave=>adjust(voice,{wave})}/>
@@ -181,7 +190,7 @@ export default function App(){
           <p>Выберите голос по заголовку канала. Играйте клавишами <b>A W S E D F T G Y H U J K</b>. На click используйте A S D F. Сверху выберите форму волны.</p>
           <p>Откройте один из тактов 1–4 или edit → sequence, чтобы написать мелодию. Включите rec для записи с отсчётом. Отмена — Ctrl/⌘ Z, повтор — Ctrl/⌘ Shift Z.</p>
           <p>В manual повторяются четыре такта. В auto из них складываются шесть частей. Меняйте вариацию в sound. Кнопка m выключает голос, s оставляет его соло.</p>
-          <p>Диск показывает высоту и силу нот. Музыку можно сохранить через file → save JSON.</p>
+          <p>Команда <b>file → save melody</b> скачивает WAV. В manual сохраняются четыре такта, в auto — вся композиция. Ноты и настройки сохраняются в этом браузере автоматически.</p>
         </div>:<div className="help">
           <h2>{names[voice-1]}</h2>
           {(['drive','echo'] as const).map(param=><label key={param}>{param} · {Math.round(channel[param]*100)}%
@@ -190,6 +199,7 @@ export default function App(){
           <label><input type="checkbox" checked={project.echo} onChange={()=>patch({echo:!project.echo})}/> Эхо включено</label>
         </div>}
     </Modal>}
+    {saving&&<div role="status" className="save-status">Сохраняю мелодию в WAV…</div>}
     {error&&<div role="alert" className="error">{error}<button onClick={()=>setError('')}>×</button></div>}
   </main>
 }

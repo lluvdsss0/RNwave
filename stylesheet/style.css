@@ -179,8 +179,9 @@ dialog:not(:has(.seq)) { width:min(540px,94vw) }
 .help input { accent-color:var(--hot); flex:1; min-width:0 }
 .help input[type=checkbox] { flex:none; margin-right:-10px }
 .help label:has(input[type=checkbox]) { justify-content:flex-start }
-.restore,.error { padding:10px 15px; background:white; border:1px solid var(--line); margin:16px; border-radius:10px; font-size:20px }
-.error { position:fixed; bottom:10px; left:10px; z-index:10 }
+.restore,.error,.save-status { padding:10px 15px; background:white; border:1px solid var(--line); margin:16px; border-radius:10px; font-size:20px }
+.error,.save-status { position:fixed; bottom:10px; left:10px; z-index:10 }
+.save-status { pointer-events:none; font-size:16px }
 .error button { margin-left:12px }
 @media (max-width:700px) {
   :root { font-size:min(17.7vw,100px) }

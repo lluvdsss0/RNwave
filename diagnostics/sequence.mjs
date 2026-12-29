@@ -116,18 +116,27 @@ export async function testFromEmpty(page) {
     await page.keyboard.press('Escape')
     await editor.waitFor({state: 'hidden'})
   }
-  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('rnwave.studio.v2')))
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('rnwave.studio.v3')))
   const waitSaved = (amount, mode) => page.waitForFunction(([count, state]) => {
-    const p = JSON.parse(localStorage.getItem('rnwave.studio.v2'))
+    const p = JSON.parse(localStorage.getItem('rnwave.studio.v3'))
     return p?.notes.length === count && p.mode === state
   }, [amount, mode])
   const mode = label => page.locator('.modes').getByText(label, {exact:true}).click()
 
-  if (!page.listenerCount('dialog')) page.once('dialog', dialog => dialog.accept())
-  await page.getByRole('button', {name:'file', exact:true}).click()
-  await page.locator('.dropdown').getByText('new project', {exact:true}).click()
+  // Intentionally empty scores must stay empty after the one-time migration.
+  await page.evaluate(() => {
+    const key = 'rnwave.studio.v3'
+    const project = JSON.parse(localStorage.getItem(key))
+    localStorage.setItem(key, JSON.stringify({...project, notes: []}))
+  })
+  await page.reload()
   await waitSaved(0, 'auto')
   await page.locator('.track-name').getByText('edit → sequence').waitFor()
+  await page.getByRole('button',{name:'file',exact:true}).click()
+  await page.locator('.dropdown button').click()
+  await page.getByRole('alert').waitFor()
+  await page.getByRole('alert').locator('button').click()
+  await waitSaved(0,'auto')
   await openBar2()
   await track(1)
   for (const [step, midi] of [[16,60], [19,64], [21,67]]) await cell(step, midi).click()
