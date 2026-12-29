@@ -1,183 +1,195 @@
-﻿import { useCallback, useEffect, useRef, useState } from "react";
-import Knob from "./components/Knob";
-import Slider, { type SliderName } from "./components/Slider";
-import Turntable from "./components/Turntable";
-import ReferenceBrand from "./components/ReferenceBrand";
-import ReferenceSwitchGlyph from "./components/ReferenceSwitchGlyph";
-import WaveSelector from "./components/WaveSelector";
-import WaveVisualizer from "./components/WaveVisualizer";
-import { AudioEngine, DEFAULT_MASTER_VOLUME, type SynthParameters, type VoiceId, type WaveType } from "./audio.js";
-import { createSynthController, KEYBOARD_NOTES, KNOB_NAMES } from "./script.js";
-import { referenceDefs, referenceMarkup } from "./referenceSvg";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { initial, names, parseProject, sessionKey, voices, type Channel, type Note, type Project, type Voice } from './model'
+import { starterNotes } from './score'
+import { Transport } from './transport'
+import { Player } from './Player'
+import { Meter, Strip, WaveTabs } from './Controls'
+import Sequence from './Sequence'
 
-const voiceIds = [1, 2] as const;
-const voiceNames = { 1: "Crystal Drops", 2: "Glass Air" };
-const sliderNames: SliderName[] = ["volume", "decay", "tempo", "release"];
-const background = referenceMarkup(0, 1, 2, 3, 4, 5, 6);
-const panelArtwork = referenceMarkup(7);
+const keys='AWSEDFTGYHUJK'
+const menus=['file','edit','view','sound','help'] as const
+type Panel='sequence'|'help'|'effects'
+type History={past:Note[][],project:Project,future:Note[][]}
+type Command=[string,()=>void,boolean?]
 
-function VoicePanel({ id, parameters, wave, onParameter, onWave }: {
-  id: VoiceId;
-  parameters: SynthParameters;
-  wave: AudioEngine["waves"][VoiceId];
-  onParameter: (name: keyof SynthParameters, value: number) => void;
-  onWave: (wave: WaveType) => void;
-}) {
-  return (
-    <section className={`voice-panel voice-panel--${id}`} aria-label={voiceNames[id]}>
-      <svg viewBox="40 40 527 942">
-        <g aria-hidden="true" dangerouslySetInnerHTML={{ __html: panelArtwork }} />
-        <g className="slider-stack">
-          {sliderNames.map((name) => (
-            <Slider key={name} name={name} value={parameters[name]} onChange={(value) => onParameter(name, value)} />
-          ))}
-        </g>
-        <g className="knob-bank">
-          {KNOB_NAMES.map((name) => (
-            <Knob key={name} name={name} value={parameters[name]} onChange={(value) => onParameter(name, value)} />
-          ))}
-        </g>
-        <WaveSelector wave={wave} onWave={onWave} />
-      </svg>
-    </section>
-  );
+function initSession() {
+  try {
+    const data=localStorage.getItem(sessionKey)
+    if(data)return parseProject(data)
+  } catch { /* The browser may disable storage or hold an obsolete save. */ }
+  return initial(starterNotes())
+}
+function withNotes(h:History,notes:Note[]):History {
+  return {past:[...h.past.slice(-63),h.project.notes],project:{...h.project,notes},future:[]}
+}
+function save(p:Project){
+  const a=document.createElement('a')
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(p,null,2)],{type:'application/json'}))
+  a.download='RNwave.json'
+  a.click()
+  setTimeout(()=>URL.revokeObjectURL(a.href),3000)
 }
 
-export default function App() {
-  const [controller] = useState(() => createSynthController(new AudioEngine()));
-  const { engine } = controller;
-  const [parameters, setParameters] = useState(() => ({ ...engine.params }));
-  const [waves, setWaves] = useState(() => ({ ...engine.waves }));
-  const [enabled, setEnabled] = useState({ 1: false, 2: false });
-  const [echo, setEcho] = useState(true);
-  const [masterVolume, setMasterVolume] = useState(DEFAULT_MASTER_VOLUME);
-  const [analyser, setAnalyser] = useState<AnalyserNode | null>(null);
-  const [error, setError] = useState("");
-  const activeNotes = useRef(new Set<string>());
+function Modal({title,children,close}:{title:Panel,children:ReactNode,close:()=>void}){
+  const ref=useRef<HTMLDialogElement>(null)
+  useEffect(()=>{
+    const d=ref.current!
+    d.showModal()
+    return ()=>d.close()
+  },[])
+  return <dialog ref={ref} aria-label={title} onCancel={e=>{e.preventDefault(); close()}}
+    onClick={e=>{if(e.target===e.currentTarget)close()}}>
+    <div><div className="dialog-head">RNwave / {title}<button aria-label="Закрыть" onClick={close}>×</button></div>
+      {children}</div>
+  </dialog>
+}
 
-  const runAudio = useCallback(async (action: () => Promise<void>) => {
-    try {
-      await action();
-      setEnabled({ 1: engine.enabledVoices.has(1), 2: engine.enabledVoices.has(2) });
-      setAnalyser(controller.analyser);
-      setError("");
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Unable to start audio.");
+export default function App(){
+  const [history,update]=useState<History>(()=>({project:initSession(),past:[],future:[]}))
+  const {project,past,future}=history
+  const [error,setError]=useState('')
+  const [transport]=useState(()=>new Transport(project, n=>update(h=>withNotes(h,[
+    ...h.project.notes.filter(e=>e.voice!==n.voice||e.step!==n.step||e.midi!==n.midi),n
+  ])),setError))
+  const [voice,selectVoice]=useState<Voice>(1)
+  const [bar,selectBar]=useState(1)
+  const [panel,setPanel]=useState<Panel>()
+  const [menu,setMenu]=useState<typeof menus[number]>()
+  const [fold,collapse]=useState<Voice[]>([])
+  const [display,setDisplay]=useState<'open'|'wide'|'hidden'|'closed'>('open')
+  const [rate,setRate]=useState(0)
+  const file=useRef<HTMLInputElement>(null)
+  const octave=useRef<number|null>(null)
+  const channel=project.channels[voice]
+  const hidden=display==='hidden'||display==='closed'
+  const patch=(patch:Partial<Project>)=>update(h=>({...h,project:{...h.project,...patch}}))
+  const adjust=(v:Voice,changes:Partial<Channel>)=>update(h=>({...h,project:{...h.project,
+    channels:{...h.project.channels,[v]:{...h.project.channels[v],...changes}}}}))
+  const undo=useCallback(()=>update(h=>!h.past.length?h:{
+    project:{...h.project,notes:h.past[h.past.length-1]},
+    past:h.past.slice(0,-1),future:[h.project.notes,...h.future]
+  }),[])
+  const redo=useCallback(()=>update(h=>!h.future.length?h:{
+    project:{...h.project,notes:h.future[0]},
+    past:[...h.past,h.project.notes],future:h.future.slice(1)
+  }),[])
+
+  useLayoutEffect(()=>{transport.update(project)},[project,transport])
+  useEffect(()=>{
+    try { localStorage.setItem(sessionKey,JSON.stringify(project)) }
+    catch { setError('Автосохранение недоступно. Сохраните проект через file → save JSON.') }
+  },[project])
+
+  useEffect(()=>{
+    function dismiss(e:PointerEvent){
+      if(!(e.target as Element).closest('nav'))setMenu(undefined)
     }
-  }, [controller, engine]);
-
-  useEffect(() => {
-    const heldKeys = activeNotes.current;
-    const recover = () => {
-      if (engine.playbackInterrupted) void runAudio(() => controller.resumePlayback());
-    };
-    const onVisibilityChange = () => {
-      if (document.visibilityState === "visible") recover();
-    };
-    function down(event: KeyboardEvent) {
-      if (!event.repeat) recover();
-      if (event.repeat || event.altKey || event.ctrlKey || event.metaKey ||
-          (event.target instanceof HTMLElement && event.target.closest("input, textarea, [contenteditable=true]"))) return;
-      const key = event.key.toLowerCase();
-      if (Object.prototype.hasOwnProperty.call(KEYBOARD_NOTES, key) && !heldKeys.has(key)) {
-        event.preventDefault();
-        heldKeys.add(key);
-        void runAudio(() => controller.startNote(key, KEYBOARD_NOTES[key]));
+    function blur(){transport.releaseAll();setMenu(undefined)}
+    function escape(e:KeyboardEvent){if(e.key==='Escape')setMenu(undefined)}
+    window.addEventListener('pointerdown',dismiss)
+    window.addEventListener('blur',blur)
+    window.addEventListener('keydown',escape)
+    return ()=>{
+      window.removeEventListener('pointerdown',dismiss)
+      window.removeEventListener('blur',blur)
+      window.removeEventListener('keydown',escape)
+      transport.dispose()
+    }
+  },[transport])
+  useEffect(()=>{
+    function down(e:KeyboardEvent){
+      if(hidden||e.repeat||e.altKey||panel==='help'||menu)return
+      const el=e.target as HTMLElement
+      if(el.matches('textarea, input:not([type=range]), [contenteditable=true]'))return
+      if(e.metaKey||e.ctrlKey){
+        if(e.code==='KeyZ'){e.preventDefault();if(e.shiftKey)redo();else undo()}
+        return
       }
+      if(!e.code.startsWith('Key'))return
+      const index=(voice===4?'ASDF':keys).indexOf(e.code.slice(3))
+      if(index===-1)return
+      e.preventDefault()
+      const midi=voice===4?[36,38,42,46][index]:(octave.current??(voice===3?36:60))+index
+      transport.on(e.code,voice,midi)
     }
-    const up = (event: KeyboardEvent) => heldKeys.delete(event.key.toLowerCase());
-    const clear = () => heldKeys.clear();
-    window.addEventListener("keydown", down);
-    window.addEventListener("keyup", up);
-    window.addEventListener("blur", clear);
-    window.addEventListener("pointerup", recover);
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    return () => {
-      window.removeEventListener("keydown", down);
-      window.removeEventListener("keyup", up);
-      window.removeEventListener("blur", clear);
-      window.removeEventListener("pointerup", recover);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-      controller.dispose();
-    };
-  }, [controller, engine, runAudio]);
+    const up=(e:KeyboardEvent)=>transport.off(e.code)
+    window.addEventListener('keydown',down)
+    window.addEventListener('keyup',up)
+    return ()=>{window.removeEventListener('keydown',down);window.removeEventListener('keyup',up)}
+  },[panel,voice,menu,undo,redo,transport,hidden])
+  useEffect(()=>{
+    const tick=setInterval(()=>{
+      const sample=transport.synth?.master.context.sampleRate
+      if(sample) setRate(sample)
+    },500)
+    return ()=>clearInterval(tick)
+  },[transport])
 
-  return (
-    <main className="synth-shell">
-      <svg aria-hidden="true" className="reference-defs" width={0} height={0} dangerouslySetInnerHTML={{ __html: referenceDefs }} />
-      <svg
-        aria-hidden="true"
-        className="synth-background"
-        viewBox="0 0 1680 1024"
-        preserveAspectRatio="xMidYMin slice"
-        dangerouslySetInnerHTML={{ __html: background }}
-      />
-
-      <header className="center-heading">
-        <h1 className="sr-only">RNwave</h1>
-        <ReferenceBrand />
-        <div className="wave-position"><WaveVisualizer analyser={analyser} /></div>
-      </header>
-
-      <section className="voice-switches" aria-label="Voice switches">
-        <svg viewBox="711 480 258 65">
-          {voiceIds.map((id) => {
-            const x = id === 1 ? 711 : 845;
-            return (
-              <g className={`voice-switch voice-switch--${id}`} key={id}>
-                <ReferenceSwitchGlyph id={id} />
-                {enabled[id] && <rect className="voice-switch__active" x={x + 2} y={482} width={120} height={61} rx={8} />}
-                <foreignObject x={x} y={480} width={124} height={65}>
-                  <button
-                    className="vector-button"
-                    type="button"
-                    aria-label={`Voice ${id}`}
-                    aria-description={voiceNames[id]}
-                    aria-pressed={enabled[id]}
-                    title={voiceNames[id]}
-                    onClick={() => void runAudio(() => controller.toggleVoice(id))}
-                  />
-                </foreignObject>
-              </g>
-            );
-          })}
-        </svg>
-      </section>
-
-      {voiceIds.map((id) => (
-        <VoicePanel
-          key={id}
-          id={id}
-          parameters={parameters[id]}
-          wave={waves[id]}
-          onParameter={(name, value) => {
-            controller.setParameter(id, name, value);
-            setParameters({ 1: { ...engine.params[1] }, 2: { ...engine.params[2] } });
-          }}
-          onWave={(wave) => {
-            controller.setWave(id, wave);
-            setWaves({ ...engine.waves });
-          }}
-        />
-      ))}
-
-      <Turntable
-        playing={enabled[1] || enabled[2]}
-        echo={echo}
-        volume={masterVolume}
-        tempo={parameters[1].tempo}
-        onPlay={() => void runAudio(() => controller.togglePlayback())}
-        onEcho={() => {
-          controller.setEchoEnabled(!echo);
-          setEcho(!echo);
-        }}
-        onVolume={(value) => {
-          controller.setMasterVolume(value);
-          setMasterVolume(value);
-        }}
-      />
-
-      {error && <p className="audio-error" role="alert">{error}</p>}
-    </main>
-  );
+  function replace(next:Project){
+    if(!confirm('Заменить текущий проект? Сохраните нужную версию через file → save JSON.'))return
+    transport.stop()
+    update({project:next,past:[],future:[]})
+    selectVoice(1);selectBar(next.notes.length ? 1 : 0);collapse([])
+  }
+  const commands:Record<typeof menus[number],Command[]>={
+    file:[['new project',()=>replace(initial([]))],['save JSON',()=>save(project)],['open JSON',()=>file.current?.click()],['reset demo',()=>replace(initial(starterNotes()))]],
+    edit:[['sequence',()=>setPanel('sequence')],['undo',undo,!past.length],['redo',redo,!future.length]],
+    view:[['restore panels',()=>collapse([])],['window size',()=>setDisplay(display==='wide'?'open':'wide')]],
+    sound:[[project.echo?'✓ echo':'echo',()=>patch({echo:!project.echo})],['effects',()=>setPanel('effects')],['new variation',()=>patch({seed:(project.seed+1)>>>0})]],
+    help:[['как играть',()=>setPanel('help')]],
+  }
+  if(hidden)return <button className="restore" onClick={()=>setDisplay('open')}>RNwave.exe · открыть</button>
+  return <main className={display==='wide'?'window wide':'window'}>
+    <header className="titlebar">
+      <strong>RNwave.exe</strong>
+      <button title="Свернуть" onClick={()=>{transport.releaseAll();setDisplay('hidden')}}>−</button>
+      <button title="Размер окна" onClick={()=>setDisplay(display==='wide'?'open':'wide')}><span/></button>
+      <button title="Закрыть окно" onClick={()=>{transport.stop();setDisplay('closed')}}>×</button>
+    </header>
+    <nav>{menus.map(key=><div key={key}>
+      <button aria-expanded={key===menu} onClick={()=>setMenu(menu===key?undefined:key)}>{key}</button>
+      {menu===key&&<div className="dropdown">{commands[key].map(([label,run,disabled])=>
+        <button key={label} disabled={disabled} onClick={()=>{setMenu(undefined);run()}}>{label}</button>)}</div>}
+    </div>)}</nav>
+    <input ref={file} type="file" hidden accept=".json,application/json" onChange={async e=>{
+      const f=e.currentTarget.files?.[0]
+      e.currentTarget.value=''
+      if(!f)return
+      try{
+        if(f.size>2000000)throw new Error()
+        replace(parseProject(await f.text()))
+      }catch{setError('Не удалось прочитать проект. Выберите JSON, сохранённый в RNwave.')}
+    }}/>
+    <div className="workspace">
+      <Player transport={transport} project={project} voice={voice} patch={patch} bar={bar} openBar={i=>{selectBar(i);setPanel('sequence')}}/>
+      <WaveTabs wave={channel.wave} set={wave=>adjust(voice,{wave})}/>
+      <div className="mixer">{voices.map(v=>
+        <Strip key={v} voice={v} c={project.channels[v]} active={v===voice} transport={transport}
+          collapsed={fold.includes(v)} select={()=>selectVoice(v)} change={x=>adjust(v,x)}
+          toggle={()=>collapse(fold.includes(v)?fold.filter(id=>id!==v):[...fold,v])}/>
+      )}</div>
+    </div>
+    <footer>stereo <Meter transport={transport}/><span>{rate?rate/1000:44.1} kHz</span></footer>
+    {panel&&<Modal title={panel} close={()=>setPanel(undefined)}>
+      {panel==='sequence'?<Sequence project={project} voice={voice} bar={bar}
+        selectVoice={selectVoice} selectBar={selectBar} transport={transport}
+        onOctave={v=>{octave.current=v}} setNotes={notes=>update(h=>withNotes(h,notes))}
+        undo={undo} redo={redo} canUndo={!!past.length} canRedo={!!future.length}/>:
+        panel==='help'?<div className="help">
+          <h2>Как играть</h2>
+          <p>Нажмите ▶ для старта. Квадрат останавливает музыку. Ползунок рядом отвечает за общую громкость. Розовый рычажок переключает эхо.</p>
+          <p>Выберите голос по заголовку канала. Играйте клавишами <b>A W S E D F T G Y H U J K</b>. На click используйте A S D F. Сверху выберите форму волны.</p>
+          <p>Откройте один из тактов 1–4 или edit → sequence, чтобы написать мелодию. Включите rec для записи с отсчётом. Отмена — Ctrl/⌘ Z, повтор — Ctrl/⌘ Shift Z.</p>
+          <p>В manual повторяются четыре такта. В auto из них складываются шесть частей. Меняйте вариацию в sound. Кнопка m выключает голос, s оставляет его соло.</p>
+          <p>Диск показывает высоту и силу нот. Музыку можно сохранить через file → save JSON.</p>
+        </div>:<div className="help">
+          <h2>{names[voice-1]}</h2>
+          {(['drive','echo'] as const).map(param=><label key={param}>{param} · {Math.round(channel[param]*100)}%
+            <input type="range" min="0" max="1" step=".01" value={channel[param]} onChange={e=>adjust(voice,{[param]:e.currentTarget.valueAsNumber})}/>
+          </label>)}
+          <label><input type="checkbox" checked={project.echo} onChange={()=>patch({echo:!project.echo})}/> Эхо включено</label>
+        </div>}
+    </Modal>}
+    {error&&<div role="alert" className="error">{error}<button onClick={()=>setError('')}>×</button></div>}
+  </main>
 }

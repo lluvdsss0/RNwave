@@ -22,6 +22,6 @@ if not exist "node_modules\vite\bin\vite.js" (
   )
 )
 
-echo Starting RAW wave with Vite. Open the local URL shown below.
+echo Starting RNwave with Vite. Open the local URL shown below.
 call npm run dev
 popd
